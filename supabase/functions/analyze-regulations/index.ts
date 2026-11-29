@@ -1,22 +1,23 @@
 import { AI_GATEWAY_URL, aiModel } from "../_shared/aiConfig.ts";
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
-import { corsHeaders } from "../_shared/cors.ts";
+import { corsHeaders } from "npm:@supabase/supabase-js@2/cors";
 import { AiUnavailableError, aiUnavailableResponse, fetchAiWithRetry } from "../_shared/aiRetry.ts";
 import { enforceRateLimit } from "../_shared/rateLimit.ts";
-import { publicLawLink } from "./lawLink.ts";
+import { parseRegulations, regulationSearchUrl, regulationQueries, selectRegulations, type RegulationLaw, type SearchTarget } from "./regulationSearch.ts";
 import { log, withRequestLog, type RequestLogger } from "../_shared/log.ts";
+import { z } from "npm:zod@3";
 
 const FN = "analyze-regulations";
+const InputSchema = z.object({
+  patentNumber: z.string().min(1).max(100),
+  patentData: z.object({
+    titleKo: z.string().max(10000).optional(),
+    title: z.string().max(10000).optional(),
+    abstract: z.string().max(100000).optional(),
+    claims: z.array(z.string().max(100000)).max(300).optional(),
+  }).passthrough(),
+});
 
-
-interface RegulationLaw {
-  name: string;
-  ministry?: string;
-  effectiveDate?: string;
-  lawId?: string;
-  link?: string;
-  reason?: string;
-}
 
 interface RegulationResult {
   keywords: string[];
@@ -74,19 +75,8 @@ async function fetchLawSearch(url: string): Promise<any | null> {
   return null;
 }
 
-async function searchLaw(oc: string, query: string): Promise<RegulationLaw[]> {
-  const url = `https://www.law.go.kr/DRF/lawSearch.do?OC=${encodeURIComponent(oc)}&target=law&type=JSON&display=5&query=${encodeURIComponent(query)}`;
-  const data = await fetchLawSearch(url);
-  const rawLaws = data?.LawSearch?.law;
-  if (!rawLaws) return [];
-  const arr = Array.isArray(rawLaws) ? rawLaws : [rawLaws];
-  return arr.slice(0, 3).map((l: any) => ({
-    name: l["법령명한글"] || l["법령명"] || query,
-    ministry: l["소관부처명"],
-    effectiveDate: l["시행일자"] ? String(l["시행일자"]) : undefined,
-    lawId: l["법령ID"] ? String(l["법령ID"]) : undefined,
-    link: publicLawLink({ mst: l["법령일련번호"], effectiveDate: l["시행일자"], detailLink: l["법령상세링크"] }),
-  } as RegulationLaw));
+async function searchLaw(oc: string, query: string, target: SearchTarget): Promise<RegulationLaw[]> {
+  return parseRegulations(await fetchLawSearch(regulationSearchUrl(oc, query, target)), target);
 }
 
 serve(withRequestLog(FN, async (req: Request, logger: RequestLogger): Promise<Response> => {
@@ -104,33 +94,38 @@ serve(withRequestLog(FN, async (req: Request, logger: RequestLogger): Promise<Re
       });
     }
 
-    const { patentNumber, patentData } = await req.json();
-    if (!patentNumber || !patentData) {
+    const input = InputSchema.safeParse(await req.json().catch(() => null));
+    if (!input.success) {
       return new Response(JSON.stringify({ success: false, error: "patentNumber and patentData required" }), {
         status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }
+    const { patentData } = input.data;
 
     const title = String(patentData.titleKo || patentData.title || "").slice(0, 300);
     const abstract = (patentData.abstract || "").slice(0, 1500);
     const claim0 = Array.isArray(patentData.claims) ? patentData.claims[0]?.slice(0, 800) || "" : "";
 
-    const prompt = `다음 특허를 사업화할 때 관련될 수 있는 대한민국 법령명을 추출해줘.
+    const prompt = `다음 특허를 사업화할 때 관련될 수 있는 대한민국 법령과 행정규칙의 검색명을 추출해줘.
 
 [특허 제목] ${title}
 [요약] ${abstract}
 [대표 청구항] ${claim0}
 
 요구사항:
-- 실제 사업화(제품 출시, 인허가, 유통, 안전관리, 환경, 시험)에 적용되는 대한민국 법령명만 추출
+- 실제 사업화(제품 출시, 인허가, 유통, 안전관리, 환경, 시험)에 관련된 대한민국 법령 및 행정규칙을 구분
 - 농약관리법, 종자산업법, 비료관리법, 식품위생법, 축산물위생관리법, 사료관리법, 화학물질관리법, 전기용품및생활용품안전관리법 등 실제 존재하는 법령명 사용
-- 3~5개, 우선순위 순
-- 각 법령별로 이 특허와 연관되는 이유를 한 문장(50자 이내)
+- keywords: 법률·시행령·시행규칙의 실제 정식 명칭 3개 이내, 우선순위 순
+- administrativeKeywords: 고시·훈령·예규·공고·지침의 실제 정식 명칭 3개 이내, 우선순위 순. 예: 식품의 기준 및 규격, 식품첨가물의 기준 및 규격, 건강기능식품의 기준 및 규격. 특허 분야와 무관한 예시는 넣지 말 것
+- 불확실한 행정규칙 명칭을 만들어내지 말고, 정식 명칭을 모르면 해당 제품·인허가의 짧고 구체적인 검색어를 사용할 것
+- 법령명을 administrativeKeywords에 반복하지 말 것
+- reasons에는 두 목록의 모든 검색명별로 이 특허와 연관되는 이유를 한 문장(50자 이내)
 - 전체 규제 개요를 2문장으로 요약
 
 JSON 형식:
 {
   "keywords": ["법령명1", "법령명2", ...],
+  "administrativeKeywords": ["행정규칙명1", "행정규칙명2", ...],
   "reasons": {"법령명1": "관련 이유", ...},
   "summary": "전체 규제 개요 2문장"
 }`;
@@ -139,37 +134,25 @@ JSON 형식:
     const aiRaw = await callAI(prompt);
     const parsedJson = extractJson(aiRaw);
     const parsed = parsedJson || { keywords: [], reasons: {}, summary: "" };
-    const keywords: string[] = Array.isArray(parsed.keywords) ? parsed.keywords.slice(0, 5) : [];
-    const reasons: Record<string, string> = parsed.reasons || {};
+    const lawKeywords = regulationQueries(parsed.keywords);
+    const administrativeKeywords = regulationQueries(parsed.administrativeKeywords);
+    const keywords = [...lawKeywords, ...administrativeKeywords];
+    const reasons = parsed.reasons && typeof parsed.reasons === "object" ? parsed.reasons : {};
     logger.info("ai.done", { durationMs: Date.now() - aiStartedAt, parsed: Boolean(parsedJson), lawNames: keywords.length });
 
-    // Search law.go.kr for each keyword in parallel
+    // Both official collections are queried, without restricting administrative rule kind.
+    const queries = [
+      ...lawKeywords.map((query) => ({ query, target: "law" as const })),
+      ...administrativeKeywords.map((query) => ({ query, target: "admrul" as const })),
+    ];
     const lawStartedAt = Date.now();
-    const results = await Promise.all(keywords.map((k) => searchLaw(OC, k)));
+    const results = await Promise.all(queries.map(({ query, target }) => searchLaw(OC, query, target)));
     logger.info("law.search", {
       durationMs: Date.now() - lawStartedAt,
       queries: keywords.length,
       matched: results.filter((hits) => hits.length > 0).length,
     });
-    const laws: RegulationLaw[] = [];
-    const seen = new Set<string>();
-    keywords.forEach((k, idx) => {
-      const hits = results[idx];
-      if (hits.length > 0) {
-        const top = hits[0];
-        const key = top.name;
-        if (!seen.has(key)) {
-          seen.add(key);
-          laws.push({ ...top, reason: reasons[k] || "" });
-        }
-      } else {
-        // No hit — still surface the AI-suggested law name
-        if (!seen.has(k)) {
-          seen.add(k);
-          laws.push({ name: k, reason: reasons[k] || "" });
-        }
-      }
-    });
+    const laws = selectRegulations(queries, results, reasons);
 
     const result: RegulationResult = {
       keywords,

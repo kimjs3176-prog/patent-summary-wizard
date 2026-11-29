@@ -12,6 +12,7 @@ interface RegulationLaw {
   lawId?: string;
   link?: string;
   reason?: string;
+  kind?: string;
 }
 
 interface RegulationResult {
@@ -76,14 +77,14 @@ export function RegulationAnalysis({ patentNumber, patentData, isStreaming, vari
             <ul className="ds-mini">
               {result.laws.map((law, i) => (
                 <li key={i}>
-                  <b>{law.name}</b>
+                  <b>{law.kind && law.kind !== "법령" ? `${law.kind} | ` : ""}{law.name}</b>
                   {renderBold(law.reason)}
-                  {law.link && <a href={law.link} target="_blank" rel="noreferrer noopener" className="ds-link print:hidden">법령 보기 <ExternalLink className="w-3 h-3 inline" /></a>}
+                  {law.link && <a href={law.link} target="_blank" rel="noreferrer noopener" className="ds-link print:hidden">원문 보기 <ExternalLink className="w-3 h-3 inline" /></a>}
                 </li>
               ))}
             </ul>
           ))}
-        <p className="ds-sub">AI가 추정한 관련 법령이며, 실제 적용 여부는 소관부처 확인이 필요합니다.</p>
+        <p className="ds-sub">공식 조회된 법령·행정규칙의 관련성을 AI가 추정하며, 실제 적용 여부는 소관부처 확인이 필요합니다.</p>
       </div>
     );
   }
@@ -97,7 +98,7 @@ export function RegulationAnalysis({ patentNumber, patentData, isStreaming, vari
       <div className="px-4 sm:px-5 md:px-6 py-2.5 sm:py-3 flex items-center gap-2 border-b border-border/20">
         <Scale className="w-4 h-4 shrink-0" style={{ color: "hsl(var(--primary))" }} />
         <p className="text-[10.5px] sm:text-[11px] text-muted-foreground font-medium tracking-tight">
-          국가법령정보 기반 관련 법령 도출
+          국가법령정보 기반 관련 법령·행정규칙
         </p>
       </div>
 
@@ -141,6 +142,7 @@ export function RegulationAnalysis({ patentNumber, patentData, isStreaming, vari
                               {law.ministry}
                             </span>
                           )}
+                          {law.kind && <span className="text-[11px] text-muted-foreground">{law.kind}</span>}
                         </div>
                         {law.reason && (
                           <p className="mt-1.5 text-[12.5px] sm:text-[13px] text-foreground/70 leading-[1.65]">
@@ -160,7 +162,7 @@ export function RegulationAnalysis({ patentNumber, patentData, isStreaming, vari
                           rel="noreferrer noopener"
                           className="shrink-0 inline-flex items-center gap-1 text-[11.5px] font-semibold text-primary hover:underline"
                         >
-                          법령 <ExternalLink className="w-3 h-3" />
+                          원문 <ExternalLink className="w-3 h-3" />
                         </a>
                       )}
                     </div>
@@ -169,7 +171,7 @@ export function RegulationAnalysis({ patentNumber, patentData, isStreaming, vari
               </ul>
             )}
             <p className="text-[10.5px] text-muted-foreground/80 leading-[1.5] pt-1">
-              ※ AI가 추정한 관련 법령 목록이며, 실제 인허가 및 규제 적용 여부는 소관부처와 별도 확인이 필요합니다. (출처: 국가법령정보센터)
+              ※ 공식 조회된 법령·행정규칙의 관련성을 AI가 추정한 목록이며, 실제 인허가 및 규제 적용 여부는 소관부처와 별도 확인이 필요합니다. (출처: 국가법령정보센터)
             </p>
           </div>
         )}

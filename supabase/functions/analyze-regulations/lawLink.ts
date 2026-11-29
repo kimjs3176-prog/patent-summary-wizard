@@ -11,3 +11,11 @@ export function publicLawLink(law: { mst?: unknown; effectiveDate?: unknown; det
   if (!/^\d+$/.test(mst)) return undefined;
   return `https://www.law.go.kr/lsInfoP.do?lsiSeq=${mst}${/^\d{8}$/.test(efYd) ? `&efYd=${efYd}` : ""}`;
 }
+
+export function publicAdministrativeLink(rule: { mst?: unknown; detailLink?: unknown }): string | undefined {
+  let mst = rule.mst ? String(rule.mst).trim() : "";
+  if (!mst && typeof rule.detailLink === "string") {
+    mst = new URLSearchParams(rule.detailLink.split("?")[1] || "").get("MST") || "";
+  }
+  return /^\d+$/.test(mst) ? `https://www.law.go.kr/admRulInfoP.do?admRulSeq=${mst}` : undefined;
+}
