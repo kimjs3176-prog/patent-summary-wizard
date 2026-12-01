@@ -16,14 +16,16 @@ import { SatisfactionPanel } from "@/components/SatisfactionPanel";
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   settings.current = {};
   sessionStorage.clear();
 });
 
 const page = (ui: ReactNode) => render(<MemoryRouter initialEntries={["/filing"]}>{ui}</MemoryRouter>);
 
-// 출원도우미는 기본 비공개(owner): 화면 검사는 관리자가 켠 상태로 한다.
+// 공개 기간 내의 화면 상태를 고정한다.
 beforeEach(() => {
+  vi.setSystemTime(new Date("2026-12-01T10:44:00+09:00"));
   settings.current = { feature_filing: "true" };
 });
 

@@ -115,7 +115,7 @@ const Filing = () => {
             <FileSignature className="w-5 h-5 text-white" />
           </div>
           <h1 className="text-xl font-bold text-foreground mb-2">출원도우미는 지금 꺼져 있습니다</h1>
-          <p className="text-sm text-muted-foreground">관리자 페이지의 기능 설정에서 ‘출원도우미’를 켜면 이 메뉴가 열립니다.</p>
+          <p className="text-sm text-muted-foreground">공개 기간은 2027년 1월 31일까지입니다. 기간 중에는 관리자 페이지의 기능 설정에서 ‘출원도우미’를 켜면 이 메뉴가 열립니다.</p>
         </main>
       </PageLayout>
     );

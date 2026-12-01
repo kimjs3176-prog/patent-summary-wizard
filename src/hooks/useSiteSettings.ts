@@ -21,7 +21,7 @@ const DEFAULT_SETTINGS: SiteSettings = {
   feature_favorites: "true",
   feature_search_history: "true",
   feature_glossary: "true",
-  feature_filing: "false",
+  feature_filing: "true",
   filing_url: "/filing-app/",
   homepage_visible_sections: "",
   summary_disclaimer: DEFAULT_SUMMARY_DISCLAIMER,
@@ -50,7 +50,7 @@ let cachedSettings: SiteSettings | null = null;
 // page at once (no blank loading screen) while fresh values load in the background.
 // Only values the admin actually stored are saved, so a code-side default (출원도우미 비공개처럼)
 // never gets overridden by an old snapshot; the key is bumped whenever a default flips.
-const SNAPSHOT_KEY = "site-settings-snapshot-v2";
+const SNAPSHOT_KEY = "site-settings-snapshot-v3";
 const snapshot: SiteSettings | null = (() => {
   try {
     const raw = localStorage.getItem(SNAPSHOT_KEY);

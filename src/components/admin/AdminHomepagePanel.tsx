@@ -92,7 +92,7 @@ export function AdminHomepagePanel({ siteSettings, setSiteSettings, isSavingSett
                     { key: "feature_favorites", label: "관심 특허(즐겨찾기)", desc: "요약 화면의 '담기' 버튼 및 비교 페이지", defaultOn: true },
                     { key: "feature_search_history", label: "최근 검색 기록", desc: "메인 화면의 검색 기록 카드 노출", defaultOn: true },
                     { key: "feature_glossary", label: "용어집 자동 주석", desc: "AI 요약 본문의 학술 용어 툴팁 자동 표시", defaultOn: true },
-                    { key: "feature_filing", label: "출원도우미", desc: "상단 메뉴의 ‘출원도우미’와 검색 결과의 ‘이 키워드로 출원 준비’ 버튼 (아이디어 정리 → 비슷한 특허 찾기 → 특허 가능성 진단 → 서류 만들기 → 제출하고 챙기기 5단계) — 지금은 비공개, 켜야 나타납니다", defaultOn: false },
+                    { key: "feature_filing", label: "출원도우미", desc: "2027년 1월 31일까지 공개(한국시간), 2월 1일부터 자동 비공개 — 기간 중에도 끌 수 있습니다", defaultOn: true },
                   ].map(feat => {
                     const isOn = feat.defaultOn ? siteSettings[feat.key] !== "false" : siteSettings[feat.key] === "true";
                     return (

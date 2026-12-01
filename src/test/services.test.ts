@@ -1,17 +1,20 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { heroCtaServices, isServiceActive, headerBadgeServices, SERVICES, visibleServices } from "@/lib/services";
 
 const byKey = (k: string) => SERVICES.find((s) => s.key === k)!;
 
 describe("service menu", () => {
-  it("hides 출원도우미 until the feature_filing setting is turned on (owner: 비공개)", () => {
-    expect(visibleServices({}).map((s) => s.key)).not.toContain("filing");
+  beforeEach(() => vi.setSystemTime(new Date("2026-12-01T10:44:00+09:00")));
+  afterEach(() => vi.useRealTimers());
+
+  it("opens 출원도우미 during the public period unless disabled", () => {
+    expect(visibleServices({}).map((s) => s.key)).toContain("filing");
     expect(visibleServices({ feature_filing: "false" }).map((s) => s.key)).not.toContain("filing");
     expect(visibleServices({ feature_filing: "true" }).map((s) => s.key)).toContain("filing");
   });
 
-  it("keeps 출원도우미 out of the desktop header while private, and leaves out the two hero-foot entries (owner)", () => {
-    expect(headerBadgeServices({}).map((s) => s.key)).not.toContain("filing");
+  it("includes 출원도우미 in the desktop header while public, and leaves out the two hero-foot entries (owner)", () => {
+    expect(headerBadgeServices({}).map((s) => s.key)).toContain("filing");
     const keys = headerBadgeServices({ feature_filing: "true" }).map((s) => s.key);
     expect(keys).toContain("filing");
     expect(keys).not.toContain("home");
@@ -21,6 +24,12 @@ describe("service menu", () => {
     expect(visibleServices({}).map((s) => s.key)).toEqual(expect.arrayContaining(["potential", "consortium"]));
     // 출원도우미 still follows the feature_filing setting in the bar.
     expect(headerBadgeServices({ feature_filing: "false" }).map((s) => s.key)).not.toContain("filing");
+  });
+
+  it("removes 출원도우미 from all menus at the February 2027 cutoff", () => {
+    vi.setSystemTime(new Date("2027-02-01T00:00:00+09:00"));
+    expect(visibleServices({ feature_filing: "true" }).map((s) => s.key)).not.toContain("filing");
+    expect(headerBadgeServices({ feature_filing: "true" }).map((s) => s.key)).not.toContain("filing");
   });
 
   it("leaves 기술소개영상 out of the desktop header badges (owner)", () => {

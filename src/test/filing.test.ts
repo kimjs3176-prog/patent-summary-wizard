@@ -10,10 +10,22 @@ import {
 } from "@/lib/filing";
 
 describe("출원지원(에이프) 연결", () => {
-  it("기본은 꺼짐(비공개), 'true' 일 때만 켜짐", () => {
-    expect(filingEnabled({})).toBe(false);
-    expect(filingEnabled({ feature_filing: "true" })).toBe(true);
-    expect(filingEnabled({ feature_filing: "false" })).toBe(false);
+  it("지금부터 2027년 1월 말까지 기본 공개", () => {
+    expect(filingEnabled({}, Date.parse("2026-12-01T10:44:00+09:00"))).toBe(true);
+    expect(filingEnabled({}, Date.parse("2027-01-31T23:59:59.999+09:00"))).toBe(true);
+  });
+
+  it("한국시간 2027년 2월 1일 0시부터 관리자 켜짐 값에도 닫힘", () => {
+    const end = Date.parse("2027-02-01T00:00:00+09:00");
+    expect(filingEnabled({}, end)).toBe(false);
+    expect(filingEnabled({ feature_filing: "true" }, end)).toBe(false);
+    expect(filingEnabled({ feature_filing: "true" }, end + 86400000)).toBe(false);
+  });
+
+  it("공개 기간에도 관리자 비활성화를 유지", () => {
+    const now = Date.parse("2027-01-15T12:00:00+09:00");
+    expect(filingEnabled({ feature_filing: "true" }, now)).toBe(true);
+    expect(filingEnabled({ feature_filing: "false" }, now)).toBe(false);
   });
 
   it("주소는 https 만 받고, 비어 있거나 이상하면 기본 주소", () => {
