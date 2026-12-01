@@ -36,7 +36,9 @@ export function RelatedPatentsCompact({ patentData, onPatentClick }: Props) {
       setError(null);
       setPatents([]);
 
-      const callRecommend = async (overrideTitle?: string, overrideAbstract?: string) => {
+      const sourcePatentNumbers = [patentData.patentNumber, patentData.displayNumber, patentData.applicationNumber, patentData.registrationNumber]
+        .filter((n): n is string => Boolean(n));
+      const callRecommend = async () => {
         const res = await safeFetch(
           `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/recommend-similar-patents`,
           {
@@ -46,10 +48,11 @@ export function RelatedPatentsCompact({ patentData, onPatentClick }: Props) {
               Authorization: `Bearer ${import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY}`,
             },
             body: JSON.stringify({
-              title: overrideTitle ?? (patentData.titleKo || patentData.title || ""),
-              abstract: overrideAbstract ?? (patentData.abstract || ""),
+              title: patentData.titleKo || patentData.title || "",
+              abstract: patentData.abstract || "",
               classifications: patentData.classifications || [],
               patentNumber: patentData.patentNumber || patentData.displayNumber || "",
+              sourcePatentNumbers,
             }),
             timeoutMs: 30000,
             retries: 1,
@@ -68,23 +71,9 @@ export function RelatedPatentsCompact({ patentData, onPatentClick }: Props) {
       };
 
       try {
-        let json = await callRecommend();
+        const json = await callRecommend();
         const list: AiRecommendedPatent[] = json.success ? (json.patents || []) : [];
-        let filtered = dedupe(list);
-
-        if (filtered.length === 0) {
-          const stop = new Set(["방법", "장치", "시스템", "기술", "이용", "위한", "관한", "관련", "포함", "제공", "그리고", "또는", "있는", "되는", "사용", "통해", "통한", "및"]);
-          const tokens = (patentData.titleKo || patentData.title || "")
-            .replace(/[[\](),.·\-/]/g, " ")
-            .split(/\s+/)
-            .map((t) => t.trim())
-            .filter((t) => t.length >= 2 && !stop.has(t));
-          if (tokens.length) {
-            const sorted = [...tokens].sort((a, b) => b.length - a.length);
-            json = await callRecommend(sorted.slice(0, 3).join(" "), "");
-            filtered = dedupe(json.success ? (json.patents || []) : []);
-          }
-        }
+        const filtered = dedupe(list);
 
         if (cancelled) return;
         if (filtered.length === 0) {

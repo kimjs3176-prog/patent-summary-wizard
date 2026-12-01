@@ -3,9 +3,9 @@ import { cleanKeywordTerm, KEYWORD_NOUN_RULE } from "../_shared/keywordTerms.ts"
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { corsHeaders } from "../_shared/cors.ts";
 import { enforceRateLimit } from "../_shared/rateLimit.ts";
-import { supabaseAdmin } from "../_shared/supabaseAdmin.ts";
 import { resolveKiprisKey } from "../_shared/kipris.ts";
-import { log, withRequestLog, type RequestLogger } from "../_shared/log.ts";
+import { withRequestLog, type RequestLogger } from "../_shared/log.ts";
+import { distinctiveTerm, titleAnchors, scoreSimilarPatent, isSourcePatent } from "./relevancePolicy.ts";
 
 const FN = "recommend-similar-patents";
 
@@ -66,6 +66,8 @@ serve(withRequestLog(FN, async (req: Request, logger: RequestLogger): Promise<Re
     // 프롬프트에 들어가는 값은 길이를 자른다 (아주 긴 값으로 비싼 호출을 만들지 못하게)
     const title = String(body?.title ?? "").slice(0, 300), abstract = String(body?.abstract ?? "").slice(0, 3000), patentNumber = body?.patentNumber;
     const classifications: string[] = Array.isArray(body?.classifications) ? body.classifications.slice(0, 20).map((c: unknown) => String(c).slice(0, 40)) : [];
+    const sourceNumbers = [patentNumber, ...(Array.isArray(body?.sourcePatentNumbers) ? body.sourcePatentNumbers.slice(0, 4) : [])]
+      .filter((n): n is string => typeof n === "string" && /^[0-9-]{7,20}$/.test(n));
 
     if (!title && !abstract) {
       return new Response(
@@ -167,28 +169,11 @@ JSON만 출력:
     searchQueries = searchQueries
       .map((set) => (Array.isArray(set) ? set.filter((kw): kw is string => typeof kw === "string").map(cleanKeywordTerm).filter(validateKw) : []))
       .filter((set) => set.length > 0);
-    corePhrases = corePhrases.map(cleanKeywordTerm).filter(validateKw);
+    corePhrases = corePhrases.map(distinctiveTerm).filter(validateKw);
     negativeTerms = negativeTerms.map(cleanKeywordTerm).filter(Boolean);
 
-    // Extract meaningful nouns from the title as a guaranteed-grounded fallback / supplement
-    const stopWords = new Set([
-      "방법", "장치", "시스템", "기술", "이용", "위한", "관한", "관련", "포함", "제공",
-      "그리고", "또는", "있는", "되는", "사용", "통해", "통한", "및", "이를", "이의",
-    ]);
-    // 너무 일반적이라 단독으로는 "유사" 판정 근거가 되면 안 되는 도메인 공통어.
-    // 이런 단어가 제목·키워드에 있어도 grounding vocab에 넣지 않는다.
-    const genericTerms = new Set([
-      "조성물", "유효성분", "추출물", "혼합물", "함유", "기능성", "건강기능", "화합물",
-      "제조방법", "제조", "성분", "원료", "재료", "물질", "용액", "용도", "발명",
-      "예방", "치료", "개선", "효과", "방제", "처리",
-    ]);
-    const titleTokensRaw = (title || "")
-      .replace(/[\[\](),.·\-/]/g, " ")
-      .split(/\s+/)
-      .map((t: string) => cleanKeywordTerm(t))
-      .filter((t: string) => !/(?:하는|되는|않는|않은|하여|하고)$/.test(t))
-      .filter((t: string) => t.length >= 2 && !stopWords.has(t));
-    const titleTokens = titleTokensRaw.filter((t: string) => !genericTerms.has(t));
+    // Extract meaningful source-title anchors; never substitute a shortened title.
+    const titleTokens = titleAnchors(title);
 
     if (searchQueries.length === 0 && titleTokens.length) {
       const sorted = [...titleTokens].sort((a, b) => b.length - a.length);
@@ -202,7 +187,7 @@ JSON만 출력:
     for (const t of titleTokens) groundingVocab.add(t);
     for (const set of searchQueries)
       for (const k of set)
-        if (k && k.length >= 2 && !genericTerms.has(k)) groundingVocab.add(k);
+        if (distinctiveTerm(k)) groundingVocab.add(k);
     for (const p of corePhrases) if (p && p.length >= 3) groundingVocab.add(p);
 
     logger.info("ai.queries", {
@@ -251,7 +236,7 @@ JSON만 출력:
 
       try {
         const url = new URL("https://plus.kipris.or.kr/kipo-api/kipi/patUtiModInfoSearchSevice/getAdvancedSearch");
-        url.searchParams.set("ServiceKey", KIPRIS_API_KEY!);
+        url.searchParams.set("ServiceKey", KIPRIS_API_KEY);
         url.searchParams.set("inventionTitle", kw);
         url.searchParams.set("applicant", applicantFilter || "");
         url.searchParams.set("astrtCont", "");
@@ -316,7 +301,7 @@ JSON만 출력:
           if (!displayNumber || !inventionTitle) continue;
 
           // Skip the current patent
-          if (patentNumber && displayNumber.includes(patentNumber.replace(/^10-/, ""))) continue;
+          if (isSourcePatent([displayNumber, applicationNumber, registrationNumber], sourceNumbers)) continue;
 
           // Restrict to the designated agricultural public institutes.
           // When KIPRIS was already scoped via applicantFilter (applicant ID), trust it.
@@ -391,54 +376,11 @@ JSON만 출력:
     // That fallback returns topically-unrelated patents (e.g. extracts/compositions
     // for a feather-removal apparatus patent) which confuses users.
 
-    // Score results by weighted keyword overlap + phrase match + IPC boost,
-    // and reject titles containing negative-domain terms.
-    const sourceIpcRoots = new Set<string>(
-      (classifications || [])
-        .map((c: string) => String(c).trim().slice(0, 4).toUpperCase())
-        .filter(Boolean),
-    );
+    // Every retrieval path uses the same title-grounded admission gate.
+    const policy = { anchors: titleTokens, vocabulary: [...groundingVocab], phrases: corePhrases, negativeTerms };
     const scored = allPatents
       .map((p) => {
-        const titleLower = (p.title || "").toLowerCase();
-        const snippetLower = (p.snippet || "").toLowerCase();
-        const hay = `${titleLower} ${snippetLower}`;
-
-        // Negative term veto
-        for (const n of negativeTerms) {
-          const nl = n.toLowerCase();
-          if (nl.length >= 2 && titleLower.includes(nl)) {
-            return { p, score: -1, matched: [] as string[] };
-          }
-        }
-
-        let score = 0;
-        const matched: string[] = [];
-        // Weighted vocab overlap: longer term = more distinctive
-        for (const kw of groundingVocab) {
-          const kl = kw.toLowerCase();
-          if (!kl || kl.length < 2) continue;
-          if (titleLower.includes(kl)) {
-            score += kl.length * 2;
-            matched.push(kw);
-          } else if (snippetLower.includes(kl)) {
-            score += kl.length;
-            matched.push(kw);
-          }
-        }
-        // Phrase bonus (compound noun match is highly distinctive)
-        for (const ph of corePhrases) {
-          const pl = ph.toLowerCase();
-          if (pl.length >= 3 && hay.includes(pl)) score += pl.length * 3;
-        }
-        // IPC subclass boost
-        if (sourceIpcRoots.size > 0) {
-          // KIPRIS advanced search doesn't return IPC per item here, so this is a no-op
-          // placeholder unless we later request IPC field. Kept for future extension.
-        }
-        // Relevance group tiebreaker: earlier group slightly better
-        score -= p.relevanceGroup * 0.1;
-        return { p, score, matched: Array.from(new Set(matched)) };
+        return { p, ...scoreSimilarPatent(p, policy) };
       })
       .filter((x) => x.score > 0);
 
