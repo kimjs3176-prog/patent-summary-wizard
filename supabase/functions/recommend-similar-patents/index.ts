@@ -5,7 +5,7 @@ import { corsHeaders } from "../_shared/cors.ts";
 import { enforceRateLimit } from "../_shared/rateLimit.ts";
 import { resolveKiprisKey } from "../_shared/kipris.ts";
 import { withRequestLog, type RequestLogger } from "../_shared/log.ts";
-import { distinctiveTerm, titleAnchors, scoreSimilarPatent, isSourcePatent } from "./relevancePolicy.ts";
+import { distinctiveTerm, titleAnchors, titleSubjects, familyTerms, scoreSimilarPatent, isSourcePatent } from "./relevancePolicy.ts";
 
 const FN = "recommend-similar-patents";
 
@@ -104,13 +104,17 @@ JSON만 출력:
   "queries": [["k1","k2"], ["k3","k4"], ["k5","k6"]],
   "corePhrases": ["복합명사1","복합명사2","복합명사3"],
   "negativeTerms": ["오탐유발어1","오탐유발어2"],
+  "subjects": ["대상1"],
+  "family": ["같은갈래1","같은갈래2","같은갈래3"],
   "techDomain": "산업/기술 분야 한 단어"
 }
 - queries 1세트: 핵심 장치/구성/성분 키워드
 - queries 2세트: 핵심 공정/기능/작용 키워드
 - queries 3세트: 동일 산업분야의 유사 대상 키워드
 - corePhrases: 3~4개, 이 특허를 특정하는 복합명사(예: "깃털제거장치", "발효미강추출물")
-- negativeTerms: 2~4개, 같은 단어이지만 다른 의미로 해석될 수 있어 걸러야 할 반대 도메인어(예: 탈모기→"두피","모발")`;
+- negativeTerms: 2~4개, 같은 단어이지만 다른 의미로 해석될 수 있어 걸러야 할 반대 도메인어(예: 탈모기→"두피","모발")
+- subjects: 1~2개, 제목에 그대로 있는 주재료·작물·가축·대상 명사(예: "쌀 호두과자"→"쌀", "마늘 파종기"→"마늘"). 없으면 [].
+- family: 2~5개, 같은 대상으로 만드는 같은 갈래의 제품·장치·기능 명사(2~6자, 이 특허의 것 포함). 예: 호두과자→"과자","쿠키","케이크","제빵"; 파종기→"파종기","정식기","이식기"; 검출용 프라이머→"프라이머","검출","진단". "식품","제품","장치"처럼 넓은 말 금지.`;
 
     const recCtrl = new AbortController();
     const recTimer = setTimeout(() => recCtrl.abort(), 30000);
@@ -124,7 +128,7 @@ JSON만 출력:
             { role: "user", content: prompt },
           ],
           temperature: 0.3,
-          max_tokens: 300,
+          max_tokens: 450,
         },
         { signal: recCtrl.signal },
       );
@@ -147,12 +151,16 @@ JSON만 출력:
     let searchQueries: string[][] = [];
     let corePhrases: string[] = [];
     let negativeTerms: string[] = [];
+    let subjectsRaw: string[] = [];
+    let familyRaw: string[] = [];
     if (jsonMatch) {
       try {
         const parsed = JSON.parse(jsonMatch[0]);
         searchQueries = parsed.queries || [];
         corePhrases = Array.isArray(parsed.corePhrases) ? parsed.corePhrases.filter((s: unknown) => typeof s === "string") : [];
         negativeTerms = Array.isArray(parsed.negativeTerms) ? parsed.negativeTerms.filter((s: unknown) => typeof s === "string") : [];
+        subjectsRaw = Array.isArray(parsed.subjects) ? parsed.subjects.filter((s: unknown) => typeof s === "string").slice(0, 2) : [];
+        familyRaw = Array.isArray(parsed.family) ? parsed.family.filter((s: unknown) => typeof s === "string").slice(0, 5) : [];
       } catch {
         logger.warn("ai.queries.unparsable", { contentLength: aiContent.length });
       }
@@ -174,6 +182,10 @@ JSON만 출력:
 
     // Extract meaningful source-title anchors; never substitute a shortened title.
     const titleTokens = titleAnchors(title);
+    // Subjects must be words of the source title; family terms are sibling products,
+    // admitted only together with a subject in the candidate title.
+    const subjects = titleSubjects(title, subjectsRaw);
+    const family = subjects.length ? familyTerms(familyRaw) : [];
 
     if (searchQueries.length === 0 && titleTokens.length) {
       const sorted = [...titleTokens].sort((a, b) => b.length - a.length);
@@ -221,34 +233,35 @@ JSON만 출력:
     // KIPRIS 호출 통계 — 건별 로그 대신 요청 끝에 한 줄로 기록한다.
     const kiprisStats = { calls: 0, failed: 0, upstreamErrors: 0, items: 0, statuses: {} as Record<string, number>, fallbacks: [] as string[] };
 
-    const ALLOWED_KEYWORDS = ["농촌진흥청", "농림축산검역본부", "국립농산물품질관리원", "국립종자원", "농업기술센터", "농업기술원"];
-    // KIPRIS applicant IDs for the 4 main institutes (used to scope the search server-side)
-    const ALLOWED_APPLICANT_IDS = ["219980050314", "219981064455", "219999001749", "220040383104"];
+    // Same institutes and the same name-based applicant filter as search-patents:
+    // an unscoped title search returns the 20 newest filings nationwide, which are
+    // mostly companies, so the institutes' own related patents never arrived.
+    const AGRI_ORGANIZATION_NAMES = ["농촌진흥청", "농림축산검역본부", "국립농산물품질관리원", "국립종자원"];
 
     const searchKipris = async (
       keywords: string[],
       groupIndex: number,
-      operator: "*" | "+" = "*",
-      applicantFilter?: string,
+      operator: "*" | "+",
+      applicantFilter: string,
     ): Promise<SimilarPatent[]> => {
-      const kw = keywords.slice(0, 3).join(operator);
+      const kw = keywords.slice(0, operator === "+" ? 5 : 3).join(operator);
       const results: SimilarPatent[] = [];
 
       try {
         const url = new URL("https://plus.kipris.or.kr/kipo-api/kipi/patUtiModInfoSearchSevice/getAdvancedSearch");
         url.searchParams.set("ServiceKey", KIPRIS_API_KEY);
         url.searchParams.set("inventionTitle", kw);
-        url.searchParams.set("applicant", applicantFilter || "");
+        url.searchParams.set("applicant", applicantFilter);
         url.searchParams.set("astrtCont", "");
         url.searchParams.set("pageNo", "1");
-        url.searchParams.set("numOfRows", "20");
+        url.searchParams.set("numOfRows", "50");
         url.searchParams.set("sortSpec", "AD");
         url.searchParams.set("descSort", "true");
         url.searchParams.set("patent", "true");
         url.searchParams.set("utility", "true");
 
         kiprisStats.calls++;
-        const res = await fetchWithRetry(url.toString(), {}, { timeoutMs: 12000, retries: 2 });
+        const res = await fetchWithRetry(url.toString(), {}, { timeoutMs: 8000, retries: 1 });
         kiprisStats.statuses[res.status] = (kiprisStats.statuses[res.status] ?? 0) + 1;
         const text = await res.text();
 
@@ -303,14 +316,6 @@ JSON만 출력:
           // Skip the current patent
           if (isSourcePatent([displayNumber, applicationNumber, registrationNumber], sourceNumbers)) continue;
 
-          // Restrict to the designated agricultural public institutes.
-          // When KIPRIS was already scoped via applicantFilter (applicant ID), trust it.
-          if (!applicantFilter) {
-            const applicantNorm = (applicant || "").replace(/\s+/g, "");
-            const isAllowed = ALLOWED_KEYWORDS.some((kw) => applicantNorm.includes(kw.replace(/\s+/g, "")));
-            if (!isAllowed) continue;
-          }
-
           const dateStr = openDate || registerDate;
           results.push({
             patentId: displayNumber,
@@ -330,54 +335,45 @@ JSON만 출력:
       return results;
     };
 
-    // Run AND queries in parallel
-    const queryResults = await Promise.all(
-      searchQueries.map((q, i) => searchKipris(q, i, "*"))
-    );
-    for (const results of queryResults) allPatents.push(...results);
+    // Query plan, each run for every institute: the AI keyword sets (AND), each
+    // distinctive source-title anchor on its own (호두과자, 화상병균, 프라이머), and the
+    // sibling-product family as one OR query (과자+쿠키+케이크). The admission gate
+    // below decides relevance, so broad retrieval cannot add unrelated patents.
+    const anchorQueries = [...titleTokens].sort((x, y) => y.length - x.length).slice(0, 2).map((t) => [t]);
+    const plan: { keywords: string[]; group: number; operator: "*" | "+" }[] = [
+      // Broad, reliable queries first so a slow KIPRIS round never drops them.
+      ...anchorQueries.map((q) => ({ keywords: q, group: 3, operator: "*" as const })),
+      ...(family.length ? [{ keywords: family, group: 4, operator: "+" as const }] : []),
+      ...searchQueries.map((q, i) => ({ keywords: q, group: i, operator: "*" as const })),
+    ];
+    const seenQueries = new Set<string>();
+    const tasks: (() => Promise<SimilarPatent[]>)[] = [];
+    for (const q of plan) {
+      const key = `${q.operator}${q.keywords.join("|")}`;
+      if (seenQueries.has(key)) continue;
+      seenQueries.add(key);
+      for (const org of AGRI_ORGANIZATION_NAMES) tasks.push(() => searchKipris(q.keywords, q.group, q.operator, org));
+    }
+    // Six at a time, like search-patents, to stay polite to KIPRIS. The client gives
+    // up after 30 s, so later batches (anchors, family) are skipped past the budget.
+    const startedAt = Date.now();
+    const RETRIEVAL_BUDGET_MS = 18000;
+    for (let i = 0; i < tasks.length; i += 6) {
+      if (i > 0 && Date.now() - startedAt > RETRIEVAL_BUDGET_MS) { kiprisStats.fallbacks.push(`budget:${i}/${tasks.length}`); break; }
+      for (const results of await Promise.all(tasks.slice(i, i + 6).map((fn) => fn()))) allPatents.push(...results);
+    }
 
-    // Fallback 1: if no results, retry with OR operator (broader)
-    if (allPatents.length === 0) {
+    // Fallback: nothing at all — broaden the AI keyword sets to OR.
+    if (allPatents.length === 0 && searchQueries.length) {
       kiprisStats.fallbacks.push("or");
-      const orResults = await Promise.all(
-        searchQueries.map((q, i) => searchKipris(q, i, "+"))
-      );
-      for (const results of orResults) allPatents.push(...results);
-    }
-
-    // Fallback 2: still empty — try single keywords from first query
-    if (allPatents.length === 0 && searchQueries[0]?.length) {
-      kiprisStats.fallbacks.push("single");
-      const singles = await Promise.all(
-        searchQueries[0].slice(0, 3).map((kw, i) => searchKipris([kw], i, "*"))
-      );
-      for (const results of singles) allPatents.push(...results);
-    }
-
-    // Fallback 3: search per allowed institute (applicant-scoped) using top keyword
-    if (allPatents.length === 0) {
-      kiprisStats.fallbacks.push("institute");
-      const allKeywords = Array.from(
-        new Set(searchQueries.flat().filter((k) => k && k.length >= 2))
-      );
-      // pick top 2 distinctive keywords (longest first)
-      const topKws = allKeywords.sort((a, b) => b.length - a.length).slice(0, 2);
-      const tasks: Promise<SimilarPatent[]>[] = [];
-      for (const inst of ALLOWED_APPLICANT_IDS) {
-        for (const kw of topKws) {
-          tasks.push(searchKipris([kw], 5, "*", inst));
-        }
+      const orTasks = searchQueries.flatMap((q, i) => AGRI_ORGANIZATION_NAMES.map((org) => () => searchKipris(q, i, "+", org)));
+      for (let i = 0; i < orTasks.length && Date.now() - startedAt < RETRIEVAL_BUDGET_MS; i += 6) {
+        for (const results of await Promise.all(orTasks.slice(i, i + 6).map((fn) => fn()))) allPatents.push(...results);
       }
-      const perInst = await Promise.all(tasks);
-      for (const results of perInst) allPatents.push(...results);
     }
-
-    // Note: we intentionally do NOT fall back to "latest patents per institute" here.
-    // That fallback returns topically-unrelated patents (e.g. extracts/compositions
-    // for a feather-removal apparatus patent) which confuses users.
 
     // Every retrieval path uses the same title-grounded admission gate.
-    const policy = { anchors: titleTokens, vocabulary: [...groundingVocab], phrases: corePhrases, negativeTerms };
+    const policy = { anchors: titleTokens, vocabulary: [...groundingVocab], phrases: corePhrases, negativeTerms, subjects, family };
     const scored = allPatents
       .map((p) => {
         return { p, ...scoreSimilarPatent(p, policy) };
@@ -414,6 +410,8 @@ JSON만 출력:
         searchQueries: searchQueries.map(q => q.join(" + ")),
         corePhrases,
         negativeTerms,
+        subjects,
+        family,
         totalCount: uniquePatents.length,
       }),
       { headers: { ...corsHeaders, "Content-Type": "application/json" } }

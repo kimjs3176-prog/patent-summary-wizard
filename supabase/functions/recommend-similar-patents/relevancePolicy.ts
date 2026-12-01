@@ -7,6 +7,10 @@ const GENERIC = new Set([
   "조성물", "유효성분", "추출물", "혼합물", "함유", "기능성", "건강기능", "화합물",
   "제조방법", "제조", "성분", "원료", "재료", "물질", "용액", "용도", "발명",
   "예방", "치료", "개선", "효과", "방제", "처리", "품종",
+  // Connective verb forms that read as nouns once spacing is gone.
+  "이용한", "이용하는", "포함하는", "함유하는", "유래", "유래의", "대한", "의한", "갖는", "가지는",
+  // Category words too broad to stand for one product family.
+  "식품", "제품", "가공식품", "음식", "소재",
 ]);
 
 export function distinctiveTerm(raw: string): string {
@@ -30,10 +34,29 @@ function independentMatches(terms: string[], text: string): string[] {
   return matches.filter((t) => !matches.some((other) => other !== t && other.includes(t)));
 }
 
+/** Source-title subjects (재료·작물·가축) the AI named; one-syllable subjects must be a whole title word (쌀, 콩). */
+export function titleSubjects(title: string, subjects: string[]): string[] {
+  const words = new Set(title.replace(/[\[\](),.·\-/]/g, " ").split(/\s+/).map(normalize).filter(Boolean));
+  const whole = normalize(title);
+  return [...new Set(subjects.map((s) => normalize(cleanKeywordTerm(s))).filter((s) =>
+    s && !GENERIC.has(s) && (s.length >= 2 ? whole.includes(s) : words.has(s))))];
+}
+
+/** Sibling product/function nouns (과자·쿠키·케이크); two syllables at least so 면·빵 never hit 표면·빵가루 by accident. */
+export function familyTerms(terms: string[]): string[] {
+  return [...new Set(terms.map((t) => normalize(distinctiveTerm(t))).filter((t) => t.length >= 2 && t.length <= 8))];
+}
+
+type SimilarityPolicy = {
+  anchors: string[]; vocabulary: string[]; phrases: string[]; negativeTerms: string[];
+  /** Same subject + sibling product in the candidate title (쌀 호두과자 → 쌀 스펀지케이크). Ranked below anchor matches. */
+  subjects?: string[]; family?: string[];
+};
+
 /** Abstract-only overlap and boilerplate are never enough, including broad search fallbacks. */
 export function scoreSimilarPatent(
   candidate: { title: string; snippet?: string; relevanceGroup: number },
-  policy: { anchors: string[]; vocabulary: string[]; phrases: string[]; negativeTerms: string[] },
+  policy: SimilarityPolicy,
 ): { score: number; matched: string[] } {
   const title = normalize(candidate.title);
   const snippet = normalize(candidate.snippet || "");
@@ -43,7 +66,10 @@ export function scoreSimilarPatent(
   const anchors = independentMatches(policy.anchors, title);
   // One specific compound (호두과자, 깃털제거…) or two independent title concepts.
   // A lone short/material word cannot qualify a different function from its abstract.
-  if (!anchors.some((a) => a.length >= 4) && anchors.length < 2) return { score: 0, matched: [] };
+  const anchored = anchors.some((a) => a.length >= 4) || anchors.length >= 2;
+  const subject = (policy.subjects ?? []).find((m) => title.includes(m));
+  const sibling = (policy.family ?? []).find((f) => title.includes(f) && f !== subject);
+  if (!anchored && !(subject && sibling)) return { score: 0, matched: [] };
 
   let score = 0;
   const matched: string[] = [];
@@ -57,6 +83,10 @@ export function scoreSimilarPatent(
   for (const raw of policy.phrases) {
     const term = distinctiveTerm(raw);
     if (term && title.includes(normalize(term))) score += normalize(term).length * 3;
+  }
+  if (!anchored) {
+    // Same subject, sibling product: shown after every anchored match.
+    return { score: Math.max(1, score * 0.5), matched: [...new Set([subject!, sibling!, ...matched])] };
   }
   return { score: Math.max(0, score - candidate.relevanceGroup * 0.1), matched };
 }

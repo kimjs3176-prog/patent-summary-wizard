@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { distinctiveTerm, titleAnchors, scoreSimilarPatent, isSourcePatent } from "../../supabase/functions/recommend-similar-patents/relevancePolicy";
+import { distinctiveTerm, titleAnchors, titleSubjects, familyTerms, scoreSimilarPatent, isSourcePatent } from "../../supabase/functions/recommend-similar-patents/relevancePolicy";
 
 const policy = {
   anchors: titleAnchors("쌀 호두과자 및 이의 제조 방법"),
@@ -39,5 +39,41 @@ describe("10-2022-0178869 유사 특허 회귀", () => {
     expect(scoreSimilarPatent({ title: "미강 피부 조성물", relevanceGroup: 0 }, short).score).toBe(0);
     const nested = { ...policy, anchors: ["쌀가루", "가루"], vocabulary: ["쌀가루", "가루"] };
     expect(scoreSimilarPatent({ title: "쌀가루 저장 포장", relevanceGroup: 0 }, nested).score).toBe(0);
+  });
+});
+describe("같은 대상·같은 갈래 제품(쌀 제과) 추천", () => {
+  const source = "쌀 호두과자 및 이의 제조 방법";
+  const family = { ...policy, subjects: titleSubjects(source, ["쌀", "쌀가루"]), family: familyTerms(["과자", "쿠키", "케이크", "제빵", "식품"]) };
+  const famScore = (title: string, snippet = "") => scoreSimilarPatent({ title, snippet, relevanceGroup: 4 }, family).score;
+
+  it("제목에 있는 한 글자 대상(쌀)만 받고 넓은 갈래어는 버림", () => {
+    expect(family.subjects).toEqual(["쌀"]);
+    expect(family.family).toEqual(["과자", "쿠키", "케이크", "제빵"]);
+    expect(titleSubjects("쌀 호두과자", ["호두"])).toEqual(["호두"]);
+    expect(titleSubjects("쌀가루 반죽", ["쌀"])).toEqual([]);
+  });
+  it.each([
+    "쌀 스펀지케이크 제조 방법",
+    "쌀 치즈케이크 제조 방법",
+    "파보일드미를 이용한 쌀쿠키의 제조방법",
+    "저항전분을 함유하는 고아밀로스의 도담쌀을 이용한 다이어트 및 혈당 조절용 쌀과자의 제조 방법",
+  ])("같은 쌀 제과 특허 포함: %s", (title) => expect(famScore(title)).toBeGreaterThan(0));
+  it.each([
+    "쌀바구미 유인 트랩",
+    "쌀 도정 장치",
+    "누에생실샘 미세분말을 포함하는 트윈 케이크 및 팩트용 화장품",
+    "인삼 추출물 제조 방법",
+  ])("대상이나 갈래 하나만 겹치면 제외: %s", (title) => expect(famScore(title, "쌀가루로 만든 과자")).toBe(0));
+  it("호두과자 직접 일치가 같은 갈래 특허보다 앞섬", () => {
+    expect(famScore("쌀가루를 이용한 호두과자 및 그 제조 방법")).toBeGreaterThan(famScore("쌀 스펀지케이크 제조 방법"));
+  });
+});
+
+describe("연결 동사형은 제목 근거가 아님", () => {
+  it("이용한·포함하는·유래는 앵커에서 빠짐", () => {
+    const anchors = titleAnchors("누른끈적이를 이용한 반추동물 장내발효 유래의 메탄 저감용 사료 첨가제 조성물");
+    for (const w of ["이용한", "유래", "유래의"]) expect(anchors).not.toContain(w);
+    const p = { anchors: titleAnchors("황칠을 이용한 한우 비육 방법"), vocabulary: [], phrases: [], negativeTerms: [] };
+    expect(scoreSimilarPatent({ title: "들깨를 이용한 한우 사료", relevanceGroup: 0 }, p).score).toBe(0);
   });
 });
