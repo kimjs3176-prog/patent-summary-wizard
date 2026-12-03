@@ -7,7 +7,7 @@ import { supabaseAdmin } from "../_shared/supabaseAdmin.ts";
 import { loadServerPatentData } from "../_shared/patentSource.ts";
 import { claimToRef, currentSeoulYear, extractGlobalClaims, extractMarketClaims, formatKrwEok, formatUsdEok, hasRequiredMarketFigures, isTrustedRef, isUsableRef, pickTrustedRef, reconcileMarketSection, refStatus, type MarketClaim, type MarketRef } from "./marketConsistency.ts";
 import { fetchKosisRef, findSeries } from "./kosis.ts";
-import { buildSectionBalanceInstruction } from "./sectionBalance.ts";
+import { buildExpansionInstruction, buildSectionBalanceInstruction, findShortSections } from "./sectionBalance.ts";
 import { stripUnsupportedEffectFigures } from "./summaryGrounding.ts";
 import { APPLICATION_GROUNDING_INSTRUCTION, cacheApplicationEvidence, groundApplications, readApplicationEvidence } from "./applicationGrounding.ts";
 import { BOLD_RULES, countBoldBySection, tidyBold } from "./boldPolicy.ts";
@@ -409,7 +409,8 @@ serve(async (req) => {
     // v20: 시장 수치 신뢰 수준(공식·승인 표준값만 출처, 검증 전 값은 (AI 추정치)) + 기준연도를 올해(한국 시간)로 계산
     // v21: 원문 근거 규칙(원문에 없는 효과 수치·시험·실증 서술 금지, 직접 시장 우선, 예시 수치 제거) + 서버 원문으로 프롬프트 구성
     // v22: 비전문가도 읽기 쉬운 서술(쉬운 말·짧은 문장·용어 풀이·분류 코드 대신 분야명) — 원문의 사실·수치·성분은 그대로
-    const promptVersion = `v25-grounded-applications-${CASE_POLICY_VERSION}`;
+    // v26: 섹션 최저 분량(SECTION_MIN_CHARS) — 미달 시 1회 보완 생성
+    const promptVersion = `v26-section-floor-${CASE_POLICY_VERSION}`;
     const settingsSignature = JSON.stringify({ customPromptExtra, maxTokens, aiModel: summaryModel, sectionLengthSettings, promptVersion });
     let signatureHash = 0;
     for (let i = 0; i < settingsSignature.length; i++) signatureHash = ((signatureHash << 5) - signatureHash + settingsSignature.charCodeAt(i)) | 0;
@@ -622,6 +623,7 @@ ${APPLICATION_GROUNDING_INSTRUCTION}
         const keepAlive = setInterval(() => {
           try { controller.enqueue(encoder.encode(": keepalive\n\n")); } catch { /* stream may be closed */ }
         }, 3000);
+        const streamStartedAt = Date.now();
         const aiCtrl = new AbortController();
         const aiTimer = setTimeout(() => aiCtrl.abort(), 150000);
         try {
@@ -696,6 +698,39 @@ ${APPLICATION_GROUNDING_INSTRUCTION}
             return;
           }
 
+          // 최저 분량 미달 섹션이 있으면 1회 보완 생성 (시간 여유가 있을 때만, 결과가 나아질 때만 채택)
+          const short = findShortSections(fullContent);
+          if (short.length && Date.now() - streamStartedAt < 75000) {
+            console.log(`[SECTION FLOOR] ${trimmedPatent} short=${JSON.stringify(short)} — topping up`);
+            try {
+              const retryCtrl = new AbortController();
+              const retryTimer = setTimeout(() => retryCtrl.abort(), 65000);
+              const r = await callAIChatCompletions({
+                model: summaryModel,
+                messages: [
+                  { role: "system", content: systemPrompt },
+                  { role: "user", content: userMessage },
+                  { role: "assistant", content: fullContent },
+                  { role: "user", content: buildExpansionInstruction(short) },
+                ],
+                max_tokens: maxTokens,
+                reasoning_effort: "low",
+              }, { signal: retryCtrl.signal }).finally(() => clearTimeout(retryTimer));
+              if (r.ok) {
+                const j = await r.json();
+                const expanded = String(j?.choices?.[0]?.message?.content ?? "").trim();
+                const after = findShortSections(expanded);
+                const total = (c: string) => findShortSections(c, 1e9).reduce((n, x) => n + x.chars, 0);
+                if (after.length < short.length || (after.length === short.length && total(expanded) > total(fullContent))) {
+                  if (after.every((a) => a.chars > 0)) fullContent = expanded;
+                }
+                console.log(`[SECTION FLOOR] ${trimmedPatent} after=${JSON.stringify(after)}`);
+              }
+            } catch (e) {
+              console.warn(`[SECTION FLOOR] ${trimmedPatent} top-up skipped`, e);
+            }
+          }
+
           // 기관명 정규화: 구 명칭(농업기술실용화재단 등)을 현행 명칭으로 교정
           fullContent = fullContent
             .replace(/농업기술\s*실용화\s*재단|농식품\s*실용화\s*재단/g, "한국농업기술진흥원");
@@ -713,10 +748,10 @@ ${APPLICATION_GROUNDING_INSTRUCTION}
           fullContent = grounded.content;
           fullContent = stripUnsupportedEffectFigures(fullContent, pd);
           fullContent = await unifyMarketFigures(fullContent);
+          // 전송 전에 저장해, 연결이 끊겨도 완성된 요약이 남고 종료 직후 호출되는 점수 분석이 서버 요약을 읽을 수 있게 한다.
+          await saveCache(cacheApplicationEvidence(fullContent, grounded.applications, grounded.unverified));
           emitText(controller, fullContent);
           controller.enqueue(encoder.encode(`data: ${JSON.stringify({ final_content: fullContent, meta: { marketFallback: usedMarketFallback, applications: grounded.applications, unverifiedApplications: grounded.unverified } })}\n\n`));
-          // 스트림을 닫기 전에 저장해, 종료 직후 호출되는 점수 분석이 서버 요약을 읽을 수 있게 한다.
-          await saveCache(cacheApplicationEvidence(fullContent, grounded.applications, grounded.unverified));
           controller.enqueue(encoder.encode("data: [DONE]\n\n"));
           controller.close();
           if (finishReason === "stop") await recordAnalysisCase(caseContext, trimmedPatent, "summary", fullContent);

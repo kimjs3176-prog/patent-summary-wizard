@@ -21,6 +21,38 @@ ${budgets.map(({ title, minChars, maxChars }) => `- ${title}: ${minChars}~${maxC
 - 다섯 섹션의 본문 분량을 비슷하게 유지한다. 상용화전망만 더 길게 쓰거나 기술분야를 반복 설명으로 늘리지 않는다.
 - 발명요약은 해결수단·작동원리·차별적 효과, 시장은 기준연도·기준값·CAGR·환산값·출처, 활용은 적용 현장·효과, 상용화는 기술완성도·경로·수요처·수익모델·양산 제약·인허가·경쟁 비교·성공조건을 우선 보존한다.
 - 관련 요소는 연결된 문장에 통합한다. 상용화전망의 요소별로 별도 문장을 늘리거나 다른 섹션의 배경·시장·효과를 재서술하지 않는다.
-- 원문 근거가 적으면 짧더라도 정확하게 작성한다. 분량을 채우기 위한 반복·막연한 전망·확인되지 않은 수치 추가 금지.
+- 최저 기준: 어떤 섹션도 ${SECTION_MIN_CHARS}자 미만으로 끝내지 않는다. 원문 근거가 적으면 원문에 있는 성분·공정 조건·작동 원리·시험 지표를 쉬운 말로 풀어 설명하고, 적용 현장·수요처·양산과 인허가 과제를 구체적으로 연결해 채운다. 반복·막연한 전망·확인되지 않은 수치로 채우는 것은 금지.
 - 전송 전 다섯 섹션의 분량을 비교해 긴 섹션의 중복 표현만 정리한다. 핵심 수치·단위·산출 근거·출처·기술 고유명사나 문장 끝을 잘라내지 않는다.`;
+}
+
+/** Hard floor per section body (chars incl. spaces, markdown removed); below it the summary is topped up once. */
+export const SECTION_MIN_CHARS = 380;
+
+function bodyLength(body: string) {
+  return body.replace(/<!--[\s\S]*?-->/g, "").replace(/[*#>`]/g, "").replace(/\s+/g, " ").trim().length;
+}
+
+/** Section bodies keyed by their canonical title (spacing in headings ignored). */
+export function measureSections(content: string) {
+  const norm = (t: string) => t.replace(/\s+/g, "");
+  const found: Record<string, number> = {};
+  const parts = content.split(/^#{2,3}\s*/m).slice(1);
+  for (const part of parts) {
+    const nl = part.indexOf("\n");
+    const head = norm(nl < 0 ? part : part.slice(0, nl));
+    const title = SUMMARY_SECTIONS.find((t) => head.startsWith(norm(t)));
+    if (title) found[title] = bodyLength(nl < 0 ? "" : part.slice(nl + 1));
+  }
+  return found;
+}
+
+/** Sections missing or under the floor. */
+export function findShortSections(content: string, min = SECTION_MIN_CHARS) {
+  const lens = measureSections(content);
+  return SUMMARY_SECTIONS.filter((t) => (lens[t] ?? 0) < min).map((t) => ({ title: t, chars: lens[t] ?? 0 }));
+}
+
+export function buildExpansionInstruction(short: { title: string; chars: number }[], min = SECTION_MIN_CHARS) {
+  return `위 요약서에서 다음 섹션이 최저 분량(${min}자)에 못 미칩니다: ${short.map((s) => `${s.title}(${s.chars}자)`).join(", ")}.
+같은 형식(## 제목, 다섯 섹션 순서, 볼드 규칙)으로 요약서 전체를 다시 출력하세요. 부족한 섹션은 ${min + 80}자 안팎이 되도록 원문에 있는 성분·조건·원리·지표를 쉬운 말로 풀고 적용 현장·수요처·과제를 구체적으로 연결해 보완합니다. 나머지 섹션과 모든 수치·출처·(AI 추정치) 표기는 그대로 유지하고, 원문에 없는 수치·효과·시험 결과는 추가하지 마세요. 설명 없이 요약서만 출력하세요.`;
 }
