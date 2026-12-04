@@ -2,7 +2,8 @@ import { handleCorsPreflight, jsonResponse } from "../_shared/cors.ts";
 import { enforceRateLimit } from "../_shared/rateLimit.ts";
 import { KIPRIS_PATENT_DETAIL_URL, KIPRIS_PATENT_SEARCH_URL, kiprisFetchText, resolveKiprisKey, xmlTag, xmlTagAll } from "../_shared/kipris.ts";
 import { supabaseAdmin } from "../_shared/supabaseAdmin.ts";
-import { CONSORTIUM_ORGS, consortiumOrgForApplicant, normalizeApplicant, orgNames } from "../_shared/consortiumOrgs.ts";
+import { CONSORTIUM_ORGS, normalizeApplicant, orgNames } from "../_shared/consortiumOrgs.ts";
+import { searchConsortiumPage } from "./searchAllOrgs.ts";
 
 /**
  * 식품기술이전 협의체: 기관 하나의 특허 목록.
@@ -102,36 +103,18 @@ function patentFromItem(it: string) {
   };
 }
 
-/** 기관 선택 전 검색: 넓게 찾은 특허명 결과에서 51개 협의체 출원인만 정확히 남긴다. */
+/** 기관 선택 전에도 기관명·옛 이름을 출원인 필터로 보내 오래된 특허를 놓치지 않는다. */
 async function searchAllOrgs(key: string, keyword: string, startPage: number) {
-  const ROWS = 50;
-  const out: ReturnType<typeof patentFromItem>[] = [];
-  const seen = new Set<string>();
-  let upstreamTotal = 0;
-  let lastPage = startPage;
-  for (let page = startPage; page <= Math.min(50, startPage + 3); page++) {
-    lastPage = page;
-    const xml = await kiprisFetchText(searchUrl(key, "", page, ROWS, keyword), { retries: 1 });
-    upstreamTotal = Math.max(upstreamTotal, Number(xmlTag(xml, "totalCount")) || 0);
-    for (const it of items(xml)) {
-      const patent = patentFromItem(it);
-      if (!patent.applicationNumber || seen.has(patent.applicationNumber) || EXCLUDED_STATUS.test(patent.status)) continue;
-      if (!consortiumOrgForApplicant(patent.applicant)) continue;
-      seen.add(patent.applicationNumber);
-      out.push(patent);
-    }
-    if (out.length >= PAGE_SIZE || page * ROWS >= upstreamTotal) break;
-  }
-  out.sort((a, b) => b.applicationDate.localeCompare(a.applicationDate));
+  const result = await searchConsortiumPage(startPage, PAGE_SIZE, async (applicant, page, rows) => {
+    const xml = await kiprisFetchText(searchUrl(key, applicant, page, rows, keyword), { retries: 1 });
+    return { total: Number(xmlTag(xml, "totalCount")) || 0, items: items(xml).map(patentFromItem) };
+  });
   return {
     success: true,
     org: "",
     keyword,
     codes: [],
-    total: out.length,
-    page: lastPage,
-    hasMore: lastPage * ROWS < upstreamTotal,
-    items: out,
+    ...result,
   };
 }
 
@@ -144,7 +127,10 @@ Deno.serve(async (req) => {
   try {
     const body = await req.json().catch(() => ({}));
     const org = CONSORTIUM_ORGS.find((o) => o.name === body?.org);
-    const page = Math.min(50, Math.max(1, Number(body?.page) || 1));
+    const page = body?.page ?? 1;
+    if (typeof page !== "number" || !Number.isSafeInteger(page) || page < 1) {
+      return jsonResponse({ success: false, error: "페이지는 1 이상의 정수여야 합니다." }, 400);
+    }
     if (body?.keyword != null && typeof body.keyword !== "string") {
       return jsonResponse({ success: false, error: "검색어 형식이 올바르지 않습니다." }, 400);
     }
