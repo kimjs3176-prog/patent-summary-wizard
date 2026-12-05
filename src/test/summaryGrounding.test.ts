@@ -6,6 +6,23 @@ const summaryOf = (body: string, section = "발명요약 및 특징") => `## ${s
 const source = { abstract: "이 장치는 에너지를 절감하는 장치이다.", claims: ["1. 에너지 절감용 장치로서 제어부를 포함하는 장치."] };
 
 describe("performance grounding", () => {
+  it.each([
+    ["비용을 30% 절감 효과를 기대할 수 있다.", "비용을 절감하는지 확인이 필요한 효과를 기대할 수 있다."],
+    ["30% 높은 수율을 보인다.", "높은지 확인이 필요한 수율을 보인다."],
+    ["수율이 2배 높아 후속 처리가 쉽다.", "수율이 높은지는 확인이 필요해 후속 처리가 쉽다."],
+    ["비용을 3시간 절감 효과를 기대할 수 있다.", "비용을 절감하는지 확인이 필요한 효과를 기대할 수 있다."],
+    ["손실률이 30% 낮은 제품을 선별한다.", "손실률이 낮은지 확인이 필요한 제품을 선별한다."],
+  ])("keeps rejected-figure modifiers grammatical: %s", (input, expected) => {
+    const result = stripUnsupportedEffectFigures(summaryOf(input), source);
+    expect(result).toBe(summaryOf(expected));
+    expect(stripUnsupportedEffectFigures(result, source)).toBe(result);
+  });
+  it("preserves supported noun and adjective modifiers without an unsupported magnitude", () => {
+    expect(stripUnsupportedEffectFigures(summaryOf("에너지를 30% 절감 효과를 기대할 수 있다."), source))
+      .toBe(summaryOf("에너지를 절감 효과를 기대할 수 있다."));
+    expect(stripUnsupportedEffectFigures(summaryOf("30% 높은 수율을 보인다."), { abstract: "높은 수율을 보인다." }))
+      .toBe(summaryOf("높은 수율을 보인다."));
+  });
   it("removes invented 30% savings while retaining the source-supported qualitative effect", () => {
     const result = stripUnsupportedEffectFigures(summaryOf("에너지를 30% 절감한다."), source);
     expect(result).not.toContain("30%");

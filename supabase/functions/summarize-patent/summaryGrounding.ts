@@ -101,10 +101,15 @@ function softenPredicate(predicate: string, supported: boolean): string {
   const question = action.endsWith("하") ? action.slice(0, -1) + "하는지" : action + "는지";
   // Keeping source-supported qualitative wording does not add magnitude (e.g. 'significant').
   if (supported) return predicate;
+  // A bare effect noun modifies the following noun (절감 효과), not a sentence ending.
+  if (predicate === stem) return question + " 확인이 필요한";
+  // Preserve adjective direction and grammatical role (높은 수율 / 낮아 후속 처리가…).
+  const adjective = /^(높|낮)(?:은|아)$/.exec(predicate);
+  if (adjective) return adjective[1] + "은지" + (predicate.endsWith("은") ? " 확인이 필요한" : "는 확인이 필요해");
   if (/(?:며|면서)$/.test(predicate)) return question + "는 확인이 필요하며";
   if (/고$/.test(predicate)) return question + "는 확인이 필요하고";
-  if (/(?:하는|되는|된|한|할|될|일)$/.test(predicate)) return question + " 확인이 필요한";
-  if (/(?:해|하여|되어|시켜)$/.test(predicate)) return question + "는 확인이 필요해";
+  if (/(?:은|는|된|한|할|될|일)$/.test(predicate)) return question + " 확인이 필요한";
+  if (/(?:해|하여|되어|시켜|줄어|늘어나)$/.test(predicate)) return question + "는 확인이 필요해";
   return question + "는 확인이 필요하다";
 }
 

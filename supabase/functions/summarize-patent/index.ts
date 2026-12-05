@@ -410,7 +410,7 @@ serve(async (req) => {
     // v21: 원문 근거 규칙(원문에 없는 효과 수치·시험·실증 서술 금지, 직접 시장 우선, 예시 수치 제거) + 서버 원문으로 프롬프트 구성
     // v22: 비전문가도 읽기 쉬운 서술(쉬운 말·짧은 문장·용어 풀이·분류 코드 대신 분야명) — 원문의 사실·수치·성분은 그대로
     // v26: 섹션 최저 분량(SECTION_MIN_CHARS) — 미달 시 1회 보완 생성
-    const promptVersion = `v27-grounding-preserve-prose-${CASE_POLICY_VERSION}`;
+    const promptVersion = `v28-grounding-grammatical-modifiers-${CASE_POLICY_VERSION}`;
     const settingsSignature = JSON.stringify({ customPromptExtra, maxTokens, aiModel: summaryModel, sectionLengthSettings, promptVersion });
     let signatureHash = 0;
     for (let i = 0; i < settingsSignature.length; i++) signatureHash = ((signatureHash << 5) - signatureHash + settingsSignature.charCodeAt(i)) | 0;
