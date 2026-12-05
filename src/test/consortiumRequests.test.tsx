@@ -40,6 +40,33 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("협의체 기관별 키워드 검색", () => {
+  it("빈 부분 결과에서도 이어보기 상태를 보내고 조회된 특허를 유지한다", async () => {
+    fireEvent.change(screen.getByRole("textbox", { name: "기관 특허 키워드" }), { target: { value: "블록체인" } });
+    fireEvent.click(screen.getByRole("button", { name: "특허 검색" }));
+    expect(invoke).toHaveBeenCalledWith("consortium-patents", expect.objectContaining({ body: { page: 1, keyword: "블록체인", batch: true } }));
+    const cursor = { version: 1, keyword: "블록체인", pending: [{ scope: 8, page: 1, failed: false }], totals: [] };
+    await finish(0, { error: null, data: { success: true, org: "", codes: [], total: 0, page: 1, hasMore: true, items: [], cursor, progress: { completed: 8, total: 65, failed: 0 } } });
+    fireEvent.click(screen.getByRole("button", { name: "더 보기" }));
+    expect(invoke).toHaveBeenLastCalledWith("consortium-patents", { body: { page: 2, keyword: "블록체인", batch: true, cursor } });
+    await finish(1, reply("", 2, true));
+    fireEvent.click(screen.getByRole("button", { name: "더 보기" }));
+    await finish(2, reply("", 3));
+    expect(screen.getByText("특허 2", { exact: false })).toBeInTheDocument();
+    expect(screen.getByText("특허 3", { exact: false })).toBeInTheDocument();
+  });
+  it("실패한 출원인만 남으면 같은 이어보기 상태로 재시도한다", async () => {
+    fireEvent.change(screen.getByRole("textbox", { name: "기관 특허 키워드" }), { target: { value: "블록체인" } });
+    fireEvent.click(screen.getByRole("button", { name: "특허 검색" }));
+    const cursor = { version: 1, keyword: "블록체인", pending: [{ scope: 0, page: 1, failed: true }], totals: [] };
+    await finish(0, { error: null, data: { success: true, org: "", codes: [], total: 0, page: 1, hasMore: true, items: [], cursor, progress: { completed: 64, total: 65, failed: 1 } } });
+    fireEvent.click(screen.getByRole("button", { name: "다시 조회" }));
+    expect(invoke).toHaveBeenLastCalledWith("consortium-patents", { body: { page: 2, keyword: "블록체인", batch: true, cursor } });
+    select(A);
+    await finish(2, reply(A));
+    await finish(1, reply("", 2));
+    expect(screen.queryByText("특허 2", { exact: false })).toBeNull();
+    expect(screen.getByText(`${A} 특허 1`)).toBeInTheDocument();
+  });
   it("기관을 고르기 전에도 전체 협의체에서 검색하고 출원 기관을 보여준다", async () => {
     fireEvent.change(screen.getByRole("textbox", { name: "기관 특허 키워드" }), { target: { value: "블록체인" } });
     fireEvent.click(screen.getByRole("button", { name: "특허 검색" }));

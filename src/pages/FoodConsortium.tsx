@@ -69,19 +69,20 @@ const FoodConsortium = () => {
     return out;
   }, [query, kind]);
 
-  const load = useCallback(async (name: string, page: number, keyword = "") => {
+  const load = useCallback(async (name: string, page: number, keyword = "", cursor?: ConsortiumResult["cursor"]) => {
     const requestId = ++requestIdRef.current;
     setLoading(true);
     setError("");
     try {
       const { data, error: err } = await supabase.functions.invoke("consortium-patents", {
-        body: { ...(name ? { org: name } : {}), page, ...(keyword ? { keyword } : {}) },
+        body: { ...(name ? { org: name } : { batch: true }), page, ...(keyword ? { keyword } : {}), ...(cursor ? { cursor } : {}) },
       });
       if (requestId !== requestIdRef.current) return;
       if (err || !data?.success) throw new Error(data?.error || "특허 목록을 불러오지 못했습니다.");
       const r = data as ConsortiumResult;
       setResult(r);
-      setItems((prev) => (page === 1 ? r.items : [...prev, ...r.items.filter((x) => !prev.some((p) => p.applicationNumber === x.applicationNumber))]));
+      setItems((prev) => (page === 1 ? r.items : [...prev, ...r.items.filter((x) => !prev.some((p) => p.applicationNumber === x.applicationNumber))])
+        .sort((a, b) => b.applicationDate.localeCompare(a.applicationDate)));
     } catch (e) {
       if (requestId !== requestIdRef.current) return;
       setError(e instanceof Error ? e.message : "특허 목록을 불러오지 못했습니다.");
@@ -219,6 +220,12 @@ const FoodConsortium = () => {
                   )}
                 </div>
                 {error && <p className="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">{error}</p>}
+                {!org && result?.progress && (
+                  <div className="mb-3 text-sm text-muted-foreground" role="status">
+                    <p>조회 완료 {result.progress.completed}/{result.progress.total}</p>
+                    {result.progress.failed > 0 && <p className="text-destructive">{result.progress.failed}개 출원인 조회 지연 · 검색 미완료</p>}
+                  </div>
+                )}
                 {org && result && !result.codes.length && !loading && (
                   <p className="py-10 text-center text-sm text-muted-foreground">KIPRIS에서 이 이름으로 출원한 특허를 찾지 못했습니다.</p>
                 )}
@@ -283,7 +290,7 @@ const FoodConsortium = () => {
                 )}
                 {!loading && result?.hasMore && (
                   <div className="mt-5 flex justify-center">
-                    <Button variant="outline" size="sm" onClick={() => void load(org, (result?.page ?? 1) + 1, patentKeyword)}>더 보기</Button>
+                    <Button variant="outline" size="sm" onClick={() => void load(org, result.page + 1, patentKeyword, result.cursor)}>{result.progress && result.progress.failed === result.cursor?.pending.length ? "다시 조회" : "더 보기"}</Button>
                   </div>
                 )}
               </>

@@ -101,5 +101,12 @@ export interface ConsortiumResult {
   page: number;
   hasMore: boolean;
   items: ConsortiumPatent[];
+  cursor?: {
+    version: 1;
+    keyword: string;
+    pending: { scope: number; page: number; failed: boolean }[];
+    totals: number[];
+  } | null;
+  progress?: { completed: number; total: number; failed: number };
 }
 

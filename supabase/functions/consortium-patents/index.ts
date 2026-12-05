@@ -3,7 +3,7 @@ import { enforceRateLimit } from "../_shared/rateLimit.ts";
 import { KIPRIS_PATENT_DETAIL_URL, KIPRIS_PATENT_SEARCH_URL, kiprisFetchText, resolveKiprisKey, xmlTag, xmlTagAll } from "../_shared/kipris.ts";
 import { supabaseAdmin } from "../_shared/supabaseAdmin.ts";
 import { CONSORTIUM_ORGS, normalizeApplicant, orgNames } from "../_shared/consortiumOrgs.ts";
-import { searchConsortiumPage } from "./searchAllOrgs.ts";
+import { CONSORTIUM_SEARCH_NAMES, searchConsortiumPage, validConsortiumCursor, type ConsortiumCursor } from "./searchAllOrgs.ts";
 
 /**
  * 식품기술이전 협의체: 기관 하나의 특허 목록.
@@ -104,11 +104,11 @@ function patentFromItem(it: string) {
 }
 
 /** 기관 선택 전에도 기관명·옛 이름을 출원인 필터로 보내 오래된 특허를 놓치지 않는다. */
-async function searchAllOrgs(key: string, keyword: string, startPage: number) {
+async function searchAllOrgs(key: string, keyword: string, startPage: number, batch: boolean, cursor?: ConsortiumCursor) {
   const result = await searchConsortiumPage(startPage, PAGE_SIZE, async (applicant, page, rows) => {
     const xml = await kiprisFetchText(searchUrl(key, applicant, page, rows, keyword), { retries: 1 });
     return { total: Number(xmlTag(xml, "totalCount")) || 0, items: items(xml).map(patentFromItem) };
-  });
+  }, { keyword, cursor, batchSize: batch ? undefined : CONSORTIUM_SEARCH_NAMES.length });
   return {
     success: true,
     org: "",
@@ -142,7 +142,11 @@ Deno.serve(async (req) => {
 
     const key = await resolveKiprisKey();
     if (!key) throw new Error("KIPRIS_API_KEY is not configured");
-    if (!org) return jsonResponse(await searchAllOrgs(key, keyword, page));
+    if (body.batch != null && typeof body.batch !== "boolean") return jsonResponse({ success: false, error: "검색 형식이 올바르지 않습니다." }, 400);
+    if (body.cursor != null && (org || body.batch !== true || !validConsortiumCursor(body.cursor, keyword))) {
+      return jsonResponse({ success: false, error: "검색 이어보기 정보가 올바르지 않습니다. 다시 검색해 주세요." }, 400);
+    }
+    if (!org) return jsonResponse(await searchAllOrgs(key, keyword, page, body.batch === true, body.cursor ?? undefined));
 
     // owner 가 확인한 번호가 있으면 그것만 쓴다 (이름 검색·캐시를 거치지 않음)
     let codes = (org.codes ?? []).filter((c) => CODE_RE.test(c));
