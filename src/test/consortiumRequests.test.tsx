@@ -40,6 +40,17 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("협의체 기관별 키워드 검색", () => {
+  it("같은 검색을 연속으로 눌러도 진행 중인 호출은 한 번만 보낸다", async () => {
+    fireEvent.change(screen.getByRole("textbox", { name: "기관 특허 키워드" }), { target: { value: "블록체인" } });
+    fireEvent.click(screen.getByRole("button", { name: "특허 검색" }));
+    fireEvent.click(screen.getByRole("button", { name: "특허 검색" }));
+    expect(invoke).toHaveBeenCalledTimes(1);
+    await finish(0, reply(""));
+    fireEvent.click(screen.getByRole("button", { name: "특허 검색" }));
+    expect(invoke).toHaveBeenCalledTimes(2);
+    await finish(1, reply(""));
+  });
+
   it("빈 부분 결과에서도 이어보기 상태를 보내고 조회된 특허를 유지한다", async () => {
     fireEvent.change(screen.getByRole("textbox", { name: "기관 특허 키워드" }), { target: { value: "블록체인" } });
     fireEvent.click(screen.getByRole("button", { name: "특허 검색" }));

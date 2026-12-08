@@ -1,11 +1,23 @@
 import { AI_GATEWAY_URL, aiModel } from "../_shared/aiConfig.ts";
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { corsHeaders } from "npm:@supabase/supabase-js@2/cors";
-import { AiUnavailableError, aiUnavailableResponse, fetchAiWithRetry } from "../_shared/aiRetry.ts";
+import {
+  AiUnavailableError,
+  aiUnavailableResponse,
+  fetchAiWithRetry,
+} from "../_shared/aiRetry.ts";
 import { enforceRateLimit } from "../_shared/rateLimit.ts";
-import { parseRegulations, regulationSearchUrl, regulationQueries, selectRegulations, type RegulationLaw, type SearchTarget } from "./regulationSearch.ts";
-import { log, withRequestLog, type RequestLogger } from "../_shared/log.ts";
+import {
+  parseRegulations,
+  type RegulationLaw,
+  regulationQueries,
+  regulationSearchUrl,
+  type SearchTarget,
+  selectRegulations,
+} from "./regulationSearch.ts";
+import { log, type RequestLogger, withRequestLog } from "../_shared/log.ts";
 import { z } from "npm:zod@3";
+import { TtlCache } from "../_shared/ttlCache.ts";
 
 const FN = "analyze-regulations";
 const InputSchema = z.object({
@@ -18,12 +30,15 @@ const InputSchema = z.object({
   }).passthrough(),
 });
 
-
 interface RegulationResult {
   keywords: string[];
   laws: RegulationLaw[];
   summary: string;
 }
+
+// 법령 검색명과 검색 선택 규칙이 바뀌면 버전도 올려 이전 결과를 재사용하지 않는다.
+const REGULATION_CACHE_VERSION = "official-law-admrul-v1";
+const REGULATION_CACHE = new TtlCache<Response>(24 * 60 * 60 * 1000, 100);
 
 async function callAI(prompt: string): Promise<string> {
   const LOVABLE_API_KEY = Deno.env.get("LOVABLE_API_KEY");
@@ -31,7 +46,11 @@ async function callAI(prompt: string): Promise<string> {
   const payload = {
     model: aiModel("lite"),
     messages: [
-      { role: "system", content: "You are a Korean regulatory expert. Reply strictly in JSON, no code fences." },
+      {
+        role: "system",
+        content:
+          "You are a Korean regulatory expert. Reply strictly in JSON, no code fences.",
+      },
       { role: "user", content: prompt },
     ],
     temperature: 0.3,
@@ -39,7 +58,10 @@ async function callAI(prompt: string): Promise<string> {
 
   const r = await fetchAiWithRetry(AI_GATEWAY_URL, {
     method: "POST",
-    headers: { Authorization: `Bearer ${LOVABLE_API_KEY}`, "Content-Type": "application/json" },
+    headers: {
+      Authorization: `Bearer ${LOVABLE_API_KEY}`,
+      "Content-Type": "application/json",
+    },
     body: JSON.stringify(payload),
   });
   const j = await r.json();
@@ -48,65 +70,133 @@ async function callAI(prompt: string): Promise<string> {
 
 function extractJson(text: string): any {
   if (!text) return null;
-  const cleaned = text.replace(/^```json\s*/i, "").replace(/^```\s*/i, "").replace(/```\s*$/i, "").trim();
-  try { return JSON.parse(cleaned); } catch {}
+  const cleaned = text.replace(/^```json\s*/i, "").replace(/^```\s*/i, "")
+    .replace(/```\s*$/i, "").trim();
+  try {
+    return JSON.parse(cleaned);
+  } catch {}
   const m = cleaned.match(/\{[\s\S]*\}/);
-  if (m) { try { return JSON.parse(m[0]); } catch {} }
+  if (m) {
+    try {
+      return JSON.parse(m[0]);
+    } catch {}
+  }
   return null;
 }
 
 async function fetchLawSearch(url: string): Promise<any | null> {
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      const res = await fetch(url, { headers: { "User-Agent": "Mozilla/5.0" }, signal: AbortSignal.timeout(8000) });
+      const res = await fetch(url, {
+        headers: { "User-Agent": "Mozilla/5.0" },
+        signal: AbortSignal.timeout(8000),
+      });
       if (res.ok) {
         const text = await res.text();
-        try { return JSON.parse(text); } catch {
+        try {
+          return JSON.parse(text);
+        } catch {
           log("warn", "law.search.non_json", { fn: FN, bytes: text.length });
           return null; // e.g. account verification message; retrying won't help
         }
       }
-      log("warn", "law.search.http_error", { fn: FN, status: res.status, attempt: attempt + 1 });
+      log("warn", "law.search.http_error", {
+        fn: FN,
+        status: res.status,
+        attempt: attempt + 1,
+      });
     } catch (e) {
-      log("warn", "law.search.error", { fn: FN, error: e, attempt: attempt + 1 });
+      log("warn", "law.search.error", {
+        fn: FN,
+        error: e,
+        attempt: attempt + 1,
+      });
     }
     await new Promise((r) => setTimeout(r, 600));
   }
   return null;
 }
 
-async function searchLaw(oc: string, query: string, target: SearchTarget): Promise<RegulationLaw[]> {
-  return parseRegulations(await fetchLawSearch(regulationSearchUrl(oc, query, target)), target);
+async function searchLaw(
+  oc: string,
+  query: string,
+  target: SearchTarget,
+): Promise<RegulationLaw[]> {
+  return parseRegulations(
+    await fetchLawSearch(regulationSearchUrl(oc, query, target)),
+    target,
+  );
 }
 
-serve(withRequestLog(FN, async (req: Request, logger: RequestLogger): Promise<Response> => {
-  if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
+serve(
+  withRequestLog(
+    FN,
+    async (req: Request, logger: RequestLogger): Promise<Response> => {
+      if (req.method === "OPTIONS") {
+        return new Response("ok", {
+          headers: corsHeaders,
+        });
+      }
 
-  const limited = await enforceRateLimit(req, { bucket: "analyze-regulations", limit: 60, windowSeconds: 300 });
-  if (limited) return limited;
-
-  try {
-    const OC = Deno.env.get("LAW_GO_KR_OC");
-    if (!OC) {
-      logger.error("config.missing", { setting: "LAW_GO_KR_OC" });
-      return new Response(JSON.stringify({ success: false, error: "LAW_GO_KR_OC not configured" }), {
-        status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" },
+      const limited = await enforceRateLimit(req, {
+        bucket: "analyze-regulations",
+        limit: 60,
+        windowSeconds: 300,
       });
-    }
+      if (limited) return limited;
 
-    const input = InputSchema.safeParse(await req.json().catch(() => null));
-    if (!input.success) {
-      return new Response(JSON.stringify({ success: false, error: "patentNumber and patentData required" }), {
-        status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
-    }
-    const { patentData } = input.data;
+      try {
+        const OC = Deno.env.get("LAW_GO_KR_OC");
+        if (!OC) {
+          logger.error("config.missing", { setting: "LAW_GO_KR_OC" });
+          return new Response(
+            JSON.stringify({
+              success: false,
+              error: "LAW_GO_KR_OC not configured",
+            }),
+            {
+              status: 500,
+              headers: { ...corsHeaders, "Content-Type": "application/json" },
+            },
+          );
+        }
 
-    const title = String(patentData.titleKo || patentData.title || "").slice(0, 300);
-    const abstract = (patentData.abstract || "").slice(0, 1500);
-    const claim0 = Array.isArray(patentData.claims) ? patentData.claims[0]?.slice(0, 800) || "" : "";
+        const input = InputSchema.safeParse(
+          await req.json().catch(() => null),
+        );
+        if (!input.success) {
+          return new Response(
+            JSON.stringify({
+              success: false,
+              error: "patentNumber and patentData required",
+            }),
+            {
+              status: 400,
+              headers: { ...corsHeaders, "Content-Type": "application/json" },
+            },
+          );
+        }
+        const { patentNumber, patentData } = input.data;
+        const cacheKey = `${REGULATION_CACHE_VERSION}:${
+          patentNumber.replace(/\D/g, "") || patentNumber.trim()
+        }`;
+        const cached = REGULATION_CACHE.get(cacheKey);
+        if (cached) {
+          logger.info("cache.hit", { scope: "regulation" });
+          return cached.clone();
+        }
 
-    const prompt = `다음 특허를 사업화할 때 관련될 수 있는 대한민국 법령과 행정규칙의 검색명을 추출해줘.
+        // Response.clone()으로 각 요청에 본문을 따로 전달해 진행 중인 동일 분석도 한 번만 실행한다.
+        return (await REGULATION_CACHE.getOrLoad(cacheKey, async () => {
+          const title = String(patentData.titleKo || patentData.title || "")
+            .slice(0, 300);
+          const abstract = (patentData.abstract || "").slice(0, 1500);
+          const claim0 = Array.isArray(patentData.claims)
+            ? patentData.claims[0]?.slice(0, 800) || ""
+            : "";
+
+          const prompt =
+            `다음 특허를 사업화할 때 관련될 수 있는 대한민국 법령과 행정규칙의 검색명을 추출해줘.
 
 [특허 제목] ${title}
 [요약] ${abstract}
@@ -130,44 +220,70 @@ JSON 형식:
   "summary": "전체 규제 개요 2문장"
 }`;
 
-    const aiStartedAt = Date.now();
-    const aiRaw = await callAI(prompt);
-    const parsedJson = extractJson(aiRaw);
-    const parsed = parsedJson || { keywords: [], reasons: {}, summary: "" };
-    const lawKeywords = regulationQueries(parsed.keywords);
-    const administrativeKeywords = regulationQueries(parsed.administrativeKeywords);
-    const keywords = [...lawKeywords, ...administrativeKeywords];
-    const reasons = parsed.reasons && typeof parsed.reasons === "object" ? parsed.reasons : {};
-    logger.info("ai.done", { durationMs: Date.now() - aiStartedAt, parsed: Boolean(parsedJson), lawNames: keywords.length });
+          const aiStartedAt = Date.now();
+          const aiRaw = await callAI(prompt);
+          const parsedJson = extractJson(aiRaw);
+          const parsed = parsedJson ||
+            { keywords: [], reasons: {}, summary: "" };
+          const lawKeywords = regulationQueries(parsed.keywords);
+          const administrativeKeywords = regulationQueries(
+            parsed.administrativeKeywords,
+          );
+          const keywords = [...lawKeywords, ...administrativeKeywords];
+          const reasons = parsed.reasons && typeof parsed.reasons === "object"
+            ? parsed.reasons
+            : {};
+          logger.info("ai.done", {
+            durationMs: Date.now() - aiStartedAt,
+            parsed: Boolean(parsedJson),
+            lawNames: keywords.length,
+          });
 
-    // Both official collections are queried, without restricting administrative rule kind.
-    const queries = [
-      ...lawKeywords.map((query) => ({ query, target: "law" as const })),
-      ...administrativeKeywords.map((query) => ({ query, target: "admrul" as const })),
-    ];
-    const lawStartedAt = Date.now();
-    const results = await Promise.all(queries.map(({ query, target }) => searchLaw(OC, query, target)));
-    logger.info("law.search", {
-      durationMs: Date.now() - lawStartedAt,
-      queries: keywords.length,
-      matched: results.filter((hits) => hits.length > 0).length,
-    });
-    const laws = selectRegulations(queries, results, reasons);
+          // Both official collections are queried, without restricting administrative rule kind.
+          const queries = [
+            ...lawKeywords.map((query) => ({ query, target: "law" as const })),
+            ...administrativeKeywords.map((query) => ({
+              query,
+              target: "admrul" as const,
+            })),
+          ];
+          const lawStartedAt = Date.now();
+          const results = await Promise.all(
+            queries.map(({ query, target }) => searchLaw(OC, query, target)),
+          );
+          logger.info("law.search", {
+            durationMs: Date.now() - lawStartedAt,
+            queries: keywords.length,
+            matched: results.filter((hits) => hits.length > 0).length,
+          });
+          const laws = selectRegulations(queries, results, reasons);
 
-    const result: RegulationResult = {
-      keywords,
-      laws,
-      summary: parsed.summary || "",
-    };
+          const result: RegulationResult = {
+            keywords,
+            laws,
+            summary: parsed.summary || "",
+          };
 
-    return new Response(JSON.stringify({ success: true, ...result }), {
-      headers: { ...corsHeaders, "Content-Type": "application/json" },
-    });
-  } catch (e) {
-    logger.error("request.error", { error: e });
-    if (e instanceof AiUnavailableError) return aiUnavailableResponse(corsHeaders);
-    return new Response(JSON.stringify({ success: false, error: "규제 분석을 하지 못했습니다. 잠시 후 다시 시도해 주세요." }), {
-      status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" },
-    });
-  }
-}));
+          return new Response(JSON.stringify({ success: true, ...result }), {
+            headers: { ...corsHeaders, "Content-Type": "application/json" },
+          });
+        }, (response) => response.ok)).clone();
+      } catch (e) {
+        logger.error("request.error", { error: e });
+        if (e instanceof AiUnavailableError) {
+          return aiUnavailableResponse(corsHeaders);
+        }
+        return new Response(
+          JSON.stringify({
+            success: false,
+            error: "규제 분석을 하지 못했습니다. 잠시 후 다시 시도해 주세요.",
+          }),
+          {
+            status: 500,
+            headers: { ...corsHeaders, "Content-Type": "application/json" },
+          },
+        );
+      }
+    },
+  ),
+);

@@ -46,6 +46,7 @@ const FoodConsortium = () => {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const requestIdRef = useRef(0);
+  const inFlightRequestsRef = useRef(new Set<string>());
   const resultsRef = useRef<HTMLElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   // 주소(?org=)로 들어왔을 때 고른 기관이 목록 안에서 보이도록 목록만 스크롤한다 (페이지는 그대로)
@@ -69,7 +70,10 @@ const FoodConsortium = () => {
     return out;
   }, [query, kind]);
 
-  const load = useCallback(async (name: string, page: number, keyword = "", cursor?: ConsortiumResult["cursor"]) => {
+  const load = useCallback(async (name: string, page: number, keyword = "", cursor?: ConsortiumResult["cursor"], dedupe = false) => {
+    const requestKey = JSON.stringify({ name, page, keyword, cursor });
+    if (dedupe && inFlightRequestsRef.current.has(requestKey)) return;
+    inFlightRequestsRef.current.add(requestKey);
     const requestId = ++requestIdRef.current;
     setLoading(true);
     setError("");
@@ -88,6 +92,7 @@ const FoodConsortium = () => {
       setError(e instanceof Error ? e.message : "특허 목록을 불러오지 못했습니다.");
       if (page === 1) setItems([]);
     } finally {
+      inFlightRequestsRef.current.delete(requestKey);
       if (requestId === requestIdRef.current) setLoading(false);
     }
   }, []);
@@ -115,7 +120,7 @@ const FoodConsortium = () => {
     const keyword = patentQuery.trim();
     if (!keyword && !org) return;
     if (keyword === patentKeyword) {
-      void load(org, 1, keyword);
+      void load(org, 1, keyword, undefined, true);
       return;
     }
     setParams(keyword ? { ...(org ? { org } : {}), kw: keyword } : (org ? { org } : {}), { replace: true });

@@ -1,9 +1,26 @@
 import { handleCorsPreflight, jsonResponse } from "../_shared/cors.ts";
 import { enforceRateLimit } from "../_shared/rateLimit.ts";
-import { KIPRIS_PATENT_DETAIL_URL, KIPRIS_PATENT_SEARCH_URL, kiprisFetchText, resolveKiprisKey, xmlTag, xmlTagAll } from "../_shared/kipris.ts";
+import {
+  KIPRIS_PATENT_DETAIL_URL,
+  KIPRIS_PATENT_SEARCH_URL,
+  kiprisFetchText,
+  resolveKiprisKey,
+  xmlTag,
+  xmlTagAll,
+} from "../_shared/kipris.ts";
 import { supabaseAdmin } from "../_shared/supabaseAdmin.ts";
-import { CONSORTIUM_ORGS, normalizeApplicant, orgNames } from "../_shared/consortiumOrgs.ts";
-import { CONSORTIUM_SEARCH_NAMES, searchConsortiumPage, validConsortiumCursor, type ConsortiumCursor } from "./searchAllOrgs.ts";
+import {
+  CONSORTIUM_ORGS,
+  normalizeApplicant,
+  orgNames,
+} from "../_shared/consortiumOrgs.ts";
+import {
+  CONSORTIUM_SEARCH_NAMES,
+  type ConsortiumCursor,
+  searchConsortiumPage,
+  validConsortiumCursor,
+} from "./searchAllOrgs.ts";
+import { TtlCache } from "../_shared/ttlCache.ts";
 
 /**
  * 식품기술이전 협의체: 기관 하나의 특허 목록.
@@ -23,9 +40,26 @@ const EXCLUDED_STATUS = /(거절|소멸|취하|포기|무효)/;
 
 type CodeCache = Record<string, { codes: string[]; at: string }>;
 
+// 같은 검색을 다시 누르거나 여러 방문자가 동시에 조회할 때 KIPRIS 중복 호출을 합친다.
+// KIPRIS 오류 XML은 저장하지 않아 다음 요청이 바로 재시도할 수 있다.
+const KIPRIS_RESPONSE_CACHE = new TtlCache<string>(10 * 60 * 1000, 300);
+function cachedKiprisFetch(
+  url: string,
+  options: { retries?: number; timeoutMs?: number },
+): Promise<string> {
+  return KIPRIS_RESPONSE_CACHE.getOrLoad(
+    url,
+    () => kiprisFetchText(url, options),
+    (xml) =>
+      xmlTag(xml, "successYN") !== "N" &&
+      /<(?:totalCount|item|applicantInfo)>/i.test(xml),
+  );
+}
+
 async function readCache(): Promise<CodeCache> {
   try {
-    const { data } = await supabaseAdmin().from("site_settings").select("value").eq("key", CACHE_KEY).maybeSingle();
+    const { data } = await supabaseAdmin().from("site_settings").select("value")
+      .eq("key", CACHE_KEY).maybeSingle();
     const parsed = data?.value ? JSON.parse(data.value as string) : {};
     return parsed && typeof parsed === "object" ? parsed as CodeCache : {};
   } catch {
@@ -35,13 +69,26 @@ async function readCache(): Promise<CodeCache> {
 
 async function writeCache(cache: CodeCache): Promise<void> {
   try {
-    await supabaseAdmin().from("site_settings").upsert({ key: CACHE_KEY, value: JSON.stringify(cache), updated_at: new Date().toISOString() }, { onConflict: "key" });
+    await supabaseAdmin().from("site_settings").upsert({
+      key: CACHE_KEY,
+      value: JSON.stringify(cache),
+      updated_at: new Date().toISOString(),
+    }, { onConflict: "key" });
   } catch (e) {
-    console.warn("[consortium-patents] cache write failed:", e instanceof Error ? e.message : String(e));
+    console.warn(
+      "[consortium-patents] cache write failed:",
+      e instanceof Error ? e.message : String(e),
+    );
   }
 }
 
-function searchUrl(key: string, applicant: string, page: number, rows: number, keyword = ""): string {
+function searchUrl(
+  key: string,
+  applicant: string,
+  page: number,
+  rows: number,
+  keyword = "",
+): string {
   const url = new URL(KIPRIS_PATENT_SEARCH_URL);
   url.searchParams.set("ServiceKey", key);
   if (applicant) url.searchParams.set("applicant", applicant);
@@ -56,7 +103,8 @@ function searchUrl(key: string, applicant: string, page: number, rows: number, k
   return url.toString();
 }
 
-const items = (xml: string) => [...xml.matchAll(/<item>([\s\S]*?)<\/item>/g)].map((m) => m[1]);
+const items = (xml: string) =>
+  [...xml.matchAll(/<item>([\s\S]*?)<\/item>/g)].map((m) => m[1]);
 
 /**
  * 출원인명으로 특허고객번호를 찾는다: 이름으로 검색한 특허 몇 건의 서지 상세에서
@@ -66,28 +114,47 @@ async function resolveCodes(key: string, names: string[]): Promise<string[]> {
   const wanted = new Set(names.map(normalizeApplicant));
   const codes = new Map<string, number>();
   for (const name of names) {
-    const xml = await kiprisFetchText(searchUrl(key, name, 1, 20), { retries: 1 });
+    const xml = await cachedKiprisFetch(searchUrl(key, name, 1, 20), {
+      retries: 1,
+    });
     const appNos = items(xml)
-      .filter((it) => xmlTag(it, "applicantName").split(/[|,]/).some((n) => wanted.has(normalizeApplicant(n))))
+      .filter((it) =>
+        xmlTag(it, "applicantName").split(/[|,]/).some((n) =>
+          wanted.has(normalizeApplicant(n))
+        )
+      )
       .map((it) => xmlTag(it, "applicationNumber"))
       .filter(Boolean)
       .slice(0, 4);
-    for (const no of appNos) {
+    // 최대 4건의 서지 상세를 동시에 읽어 코드 확인 대기 시간을 순차 호출의 한 회차로 줄인다.
+    const details = await Promise.all(appNos.map((no) => {
       const url = new URL(KIPRIS_PATENT_DETAIL_URL);
       url.searchParams.set("ServiceKey", key);
       url.searchParams.set("applicationNumber", no);
-      const detail = await kiprisFetchText(url.toString(), { retries: 1 });
+      return cachedKiprisFetch(url.toString(), { retries: 1 });
+    }));
+    for (const detail of details) {
       for (const block of xmlTagAll(detail, "applicantInfo")) {
         const code = xmlTag(block, "code").replace(/\D/g, "");
-        if (CODE_RE.test(code) && wanted.has(normalizeApplicant(xmlTag(block, "name")))) codes.set(code, (codes.get(code) ?? 0) + 1);
+        if (
+          CODE_RE.test(code) &&
+          wanted.has(normalizeApplicant(xmlTag(block, "name")))
+        ) codes.set(code, (codes.get(code) ?? 0) + 1);
       }
     }
     if (codes.size) break; // 지금 이름으로 찾았으면 옛 이름은 보지 않는다
   }
-  return [...codes.entries()].sort((a, b) => b[1] - a[1]).map(([c]) => c).slice(0, 3);
+  return [...codes.entries()].sort((a, b) => b[1] - a[1]).map(([c]) => c).slice(
+    0,
+    3,
+  );
 }
 
-const fmtDate = (v: string) => (/^\d{8}$/.test(v) ? `${v.slice(0, 4)}.${v.slice(4, 6)}.${v.slice(6, 8)}` : v);
+const fmtDate = (
+  v: string,
+) => (/^\d{8}$/.test(v)
+  ? `${v.slice(0, 4)}.${v.slice(4, 6)}.${v.slice(6, 8)}`
+  : v);
 
 function patentFromItem(it: string) {
   return {
@@ -104,11 +171,32 @@ function patentFromItem(it: string) {
 }
 
 /** 기관 선택 전에도 기관명·옛 이름을 출원인 필터로 보내 오래된 특허를 놓치지 않는다. */
-async function searchAllOrgs(key: string, keyword: string, startPage: number, batch: boolean, cursor?: ConsortiumCursor) {
-  const result = await searchConsortiumPage(startPage, PAGE_SIZE, async (applicant, page, rows) => {
-    const xml = await kiprisFetchText(searchUrl(key, applicant, page, rows, keyword), { retries: 1 });
-    return { total: Number(xmlTag(xml, "totalCount")) || 0, items: items(xml).map(patentFromItem) };
-  }, { keyword, cursor, batchSize: batch ? undefined : CONSORTIUM_SEARCH_NAMES.length });
+async function searchAllOrgs(
+  key: string,
+  keyword: string,
+  startPage: number,
+  batch: boolean,
+  cursor?: ConsortiumCursor,
+) {
+  const result = await searchConsortiumPage(
+    startPage,
+    PAGE_SIZE,
+    async (applicant, page, rows) => {
+      const xml = await cachedKiprisFetch(
+        searchUrl(key, applicant, page, rows, keyword),
+        { retries: 1 },
+      );
+      return {
+        total: Number(xmlTag(xml, "totalCount")) || 0,
+        items: items(xml).map(patentFromItem),
+      };
+    },
+    {
+      keyword,
+      cursor,
+      batchSize: batch ? undefined : CONSORTIUM_SEARCH_NAMES.length,
+    },
+  );
   return {
     success: true,
     org: "",
@@ -121,7 +209,11 @@ async function searchAllOrgs(key: string, keyword: string, startPage: number, ba
 Deno.serve(async (req) => {
   const pre = handleCorsPreflight(req);
   if (pre) return pre;
-  const limited = await enforceRateLimit(req, { bucket: "consortium-patents", limit: 180, windowSeconds: 300 });
+  const limited = await enforceRateLimit(req, {
+    bucket: "consortium-patents",
+    limit: 180,
+    windowSeconds: 300,
+  });
   if (limited) return limited;
 
   try {
@@ -129,43 +221,104 @@ Deno.serve(async (req) => {
     const org = CONSORTIUM_ORGS.find((o) => o.name === body?.org);
     const page = body?.page ?? 1;
     if (typeof page !== "number" || !Number.isSafeInteger(page) || page < 1) {
-      return jsonResponse({ success: false, error: "페이지는 1 이상의 정수여야 합니다." }, 400);
+      return jsonResponse({
+        success: false,
+        error: "페이지는 1 이상의 정수여야 합니다.",
+      }, 400);
     }
     if (body?.keyword != null && typeof body.keyword !== "string") {
-      return jsonResponse({ success: false, error: "검색어 형식이 올바르지 않습니다." }, 400);
+      return jsonResponse({
+        success: false,
+        error: "검색어 형식이 올바르지 않습니다.",
+      }, 400);
     }
-    const keyword = typeof body?.keyword === "string" ? body.keyword.trim() : "";
-    if (!org && !keyword) return jsonResponse({ success: false, error: "협의체 기관 이름이 아니거나 검색어가 없습니다." }, 400);
-    if (keyword.length > 100 || (keyword && !/^[\w\s가-힣ㄱ-ㅎㅏ-ㅣ\-(),.?!~·]+$/u.test(keyword))) {
-      return jsonResponse({ success: false, error: "검색어는 100자 이내의 한글·영문·숫자로 입력해 주세요." }, 400);
+    const keyword = typeof body?.keyword === "string"
+      ? body.keyword.trim()
+      : "";
+    if (!org && !keyword) {
+      return jsonResponse({
+        success: false,
+        error: "협의체 기관 이름이 아니거나 검색어가 없습니다.",
+      }, 400);
+    }
+    if (
+      keyword.length > 100 ||
+      (keyword && !/^[\w\s가-힣ㄱ-ㅎㅏ-ㅣ\-(),.?!~·]+$/u.test(keyword))
+    ) {
+      return jsonResponse({
+        success: false,
+        error: "검색어는 100자 이내의 한글·영문·숫자로 입력해 주세요.",
+      }, 400);
     }
 
     const key = await resolveKiprisKey();
     if (!key) throw new Error("KIPRIS_API_KEY is not configured");
-    if (body.batch != null && typeof body.batch !== "boolean") return jsonResponse({ success: false, error: "검색 형식이 올바르지 않습니다." }, 400);
-    if (body.cursor != null && (org || body.batch !== true || !validConsortiumCursor(body.cursor, keyword))) {
-      return jsonResponse({ success: false, error: "검색 이어보기 정보가 올바르지 않습니다. 다시 검색해 주세요." }, 400);
+    if (body.batch != null && typeof body.batch !== "boolean") {
+      return jsonResponse({
+        success: false,
+        error: "검색 형식이 올바르지 않습니다.",
+      }, 400);
     }
-    if (!org) return jsonResponse(await searchAllOrgs(key, keyword, page, body.batch === true, body.cursor ?? undefined));
+    if (
+      body.cursor != null &&
+      (org || body.batch !== true ||
+        !validConsortiumCursor(body.cursor, keyword))
+    ) {
+      return jsonResponse({
+        success: false,
+        error: "검색 이어보기 정보가 올바르지 않습니다. 다시 검색해 주세요.",
+      }, 400);
+    }
+    if (!org) {
+      return jsonResponse(
+        await searchAllOrgs(
+          key,
+          keyword,
+          page,
+          body.batch === true,
+          body.cursor ?? undefined,
+        ),
+      );
+    }
 
     // owner 가 확인한 번호가 있으면 그것만 쓴다 (이름 검색·캐시를 거치지 않음)
     let codes = (org.codes ?? []).filter((c) => CODE_RE.test(c));
+    let codeCache: CodeCache | null = null;
     if (!codes.length) {
-      const hit = (await readCache())[org.name];
-      if (hit && Date.now() - Date.parse(hit.at) < CACHE_DAYS * 86400000) codes = hit.codes.filter((c) => CODE_RE.test(c));
+      codeCache = await readCache();
+      const hit = codeCache[org.name];
+      if (hit && Date.now() - Date.parse(hit.at) < CACHE_DAYS * 86400000) {
+        codes = hit.codes.filter((c) => CODE_RE.test(c));
+      }
     }
     if (!codes.length) {
       codes = await resolveCodes(key, orgNames(org));
-      if (codes.length) {
-        const cache = await readCache();
-        cache[org.name] = { codes, at: new Date().toISOString() };
-        await writeCache(cache);
+      if (codes.length && codeCache) {
+        codeCache[org.name] = { codes, at: new Date().toISOString() };
+        await writeCache(codeCache);
       }
     }
-    if (!codes.length) return jsonResponse({ success: true, org: org.name, keyword, codes: [], total: 0, page, hasMore: false, items: [] });
+    if (!codes.length) {
+      return jsonResponse({
+        success: true,
+        org: org.name,
+        keyword,
+        codes: [],
+        total: 0,
+        page,
+        hasMore: false,
+        items: [],
+      });
+    }
 
     // 번호가 둘 이상이면(이름이 바뀐 기관) 번호마다 같은 쪽을 받아 합친다
-    const pages = await Promise.all(codes.map((c) => kiprisFetchText(searchUrl(key, c, page, PAGE_SIZE, keyword), { retries: 1 })));
+    const pages = await Promise.all(
+      codes.map((c) =>
+        cachedKiprisFetch(searchUrl(key, c, page, PAGE_SIZE, keyword), {
+          retries: 1,
+        })
+      ),
+    );
     const seen = new Set<string>();
     let total = 0, hasMore = false;
     const out = [];
@@ -176,16 +329,31 @@ Deno.serve(async (req) => {
       for (const it of items(xml)) {
         const applicationNumber = xmlTag(it, "applicationNumber");
         const status = xmlTag(it, "registerStatus");
-        if (!applicationNumber || seen.has(applicationNumber) || EXCLUDED_STATUS.test(status)) continue;
+        if (
+          !applicationNumber || seen.has(applicationNumber) ||
+          EXCLUDED_STATUS.test(status)
+        ) continue;
         seen.add(applicationNumber);
         out.push(patentFromItem(it));
       }
     }
     out.sort((a, b) => b.applicationDate.localeCompare(a.applicationDate));
-    return jsonResponse({ success: true, org: org.name, keyword, codes, total, page, hasMore, items: out });
+    return jsonResponse({
+      success: true,
+      org: org.name,
+      keyword,
+      codes,
+      total,
+      page,
+      hasMore,
+      items: out,
+    });
   } catch (e) {
     const msg = e instanceof Error ? e.message : "알 수 없는 오류";
     console.error("[consortium-patents]", msg);
-    return jsonResponse({ success: false, error: "특허 목록을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요." }, 500);
+    return jsonResponse({
+      success: false,
+      error: "특허 목록을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.",
+    }, 500);
   }
 });
