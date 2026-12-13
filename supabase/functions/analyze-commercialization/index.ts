@@ -1,3 +1,4 @@
+import { parseScore, parseTrl, validAssessment } from "./scoreValidation.ts";
 import { AI_GATEWAY_URL, aiModel } from "../_shared/aiConfig.ts";
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
@@ -367,7 +368,7 @@ serve(async (req) => {
         .limit(1)
         .maybeSingle();
 
-      if (cached) {
+      if (cached && parseTrl(cached.trl) !== null) {
         console.log(`[CACHE HIT] score for ${trimmedPatent}`);
         const cachedTechnologyReason = stripDurationMentions(stripScoreMentions(stripTrlMentions(cached.technology_reason || "")));
         const cachedMarketReason = stripDurationMentions(stripScoreMentions(stripTrlMentions(cached.market_reason || "")));
@@ -759,6 +760,11 @@ JSON형식:
       const finishReason = result.choices?.[0]?.finish_reason || result.choices?.[0]?.finishReason || result.candidates?.[0]?.finishReason;
       const content = result.choices?.[0]?.message?.content;
       scores = parseScoreJson(content);
+      if (scores && !validAssessment(scores)) {
+        console.warn("[AI] invalid score or TRL, attempt", attempt);
+        scores = null;
+        continue;
+      }
       if (!scores) {
         console.error(
           `[AI] unparseable score output for ${trimmedPatent} (attempt ${attempt}, finishReason=${finishReason}, max_tokens=${maxTokens}, truncated=${isTokenLimitFinish(finishReason)}, len=${typeof content === "string" ? content.length : 0}) head=${String(content ?? "").slice(0, 300)} tail=${String(content ?? "").slice(-200)}`,
@@ -770,14 +776,10 @@ JSON형식:
     }
 
     // ▼ 점수 JSON 검증: 숫자가 아니거나 범위를 벗어난 값은 저장하지 않고 실패 처리한다(영구 캐시 오염 방지).
-    const toScore = (v: unknown): number | null => {
-      const n = typeof v === "string" ? parseFloat(v.replace(/[^0-9.-]/g, "")) : typeof v === "number" ? v : NaN;
-      return Number.isFinite(n) ? Math.round(n) : null;
-    };
     const normalizedScores = {
-      technologyScore: toScore(scores?.technologyScore),
-      marketScore: toScore(scores?.marketScore),
-      businessScore: toScore(scores?.businessScore),
+      technologyScore: parseScore(scores?.technologyScore),
+      marketScore: parseScore(scores?.marketScore),
+      businessScore: parseScore(scores?.businessScore),
     };
     const invalidScoreFields = Object.entries(normalizedScores)
       .filter(([, v]) => v === null || v < 1 || v > 100)
@@ -787,8 +789,7 @@ JSON형식:
       throw new Error("점수 분석 결과가 올바르지 않습니다. 잠시 후 다시 시도해 주세요.");
     }
     Object.assign(scores, normalizedScores);
-    const trlParsed = toScore(scores?.trl);
-    scores.trl = trlParsed != null ? Math.max(1, Math.min(9, trlParsed)) : 5;
+    scores.trl = parseTrl(scores.trl);
     for (const key of ["technologyReason", "marketReason", "businessReason", "analysis", "trlReason"]) {
       if (typeof scores[key] !== "string") scores[key] = scores[key] == null ? "" : String(scores[key]);
     }

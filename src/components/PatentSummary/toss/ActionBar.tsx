@@ -34,7 +34,7 @@ export function ActionBar({ isStreaming, content, patentData, handlePrint, onReg
             )}
           </div>
           <div className="flex flex-wrap items-center justify-end gap-1">
-            <Button variant="ghost" size="sm" onClick={handlePrint} disabled={isStreaming} className="gap-1 text-[12px] h-9 px-2.5 rounded-full text-[#4E5968]">
+            <Button variant="ghost" size="sm" onClick={handlePrint} disabled={!allReady} title={allReady ? undefined : "분석이 끝나면 인쇄할 수 있어요"} className="gap-1 text-[12px] h-9 px-2.5 rounded-full text-[#4E5968]">
               <Printer className="w-3.5 h-3.5" /> 인쇄
             </Button>
             {onRegenerate && (

@@ -16,6 +16,7 @@ interface RegulationLaw {
 }
 
 interface RegulationResult {
+  partial?: boolean;
   keywords: string[];
   laws: RegulationLaw[];
   summary: string;
@@ -40,39 +41,45 @@ export function RegulationAnalysis({ patentNumber, patentData, isStreaming, vari
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<RegulationResult | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [retry, setRetry] = useState(0);
   useSummaryTask("regulation", loading || (!result && !error && !isStreaming));
 
   useEffect(() => {
     if (!patentNumber || !patentData || isStreaming) return;
     let cancelled = false;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 45000);
     const run = async () => {
       setLoading(true);
       setError(null);
       try {
         const { data, error } = await supabase.functions.invoke("analyze-regulations", {
-          body: { patentNumber, patentData },
+          body: { patentNumber, patentData }, signal: controller.signal,
         });
         if (cancelled) return;
         if (error) throw error;
         if (!data?.success) throw new Error(data?.error || "분석 실패");
-        setResult({ keywords: data.keywords || [], laws: data.laws || [], summary: data.summary || "" });
+        setResult({ partial: !!data.partial, keywords: data.keywords || [], laws: data.laws || [], summary: data.summary || "" });
       } catch (e) {
         if (!cancelled) setError(e instanceof Error ? e.message : String(e));
       } finally {
+        clearTimeout(timeout);
         if (!cancelled) setLoading(false);
       }
     };
     run();
-    return () => { cancelled = true; };
-  }, [patentNumber, isStreaming]);
+    return () => { cancelled = true; clearTimeout(timeout); controller.abort(); };
+  }, [patentNumber, patentData, isStreaming, retry]);
 
+  const retryButton = <button className="ais-web-only ml-2 underline" onClick={() => setRetry(n => n + 1)}>다시 조회</button>;
   if (variant === "note") {
     return (
       <div className="ds-reg">
-        {loading && <p className="ds-wait"><Loader2 className="w-3.5 h-3.5 animate-spin inline mr-1" />관련 법령을 찾는 중…</p>}
-        {!loading && error && <p className="ds-wait">규제 정보를 불러오지 못했습니다.</p>}
+        {loading && <p className="ds-wait ais-pending"><Loader2 className="w-3.5 h-3.5 animate-spin inline mr-1" />관련 법령을 찾는 중…</p>}
+        {!loading && error && <p className="ds-wait">규제 정보를 불러오지 못했습니다.{retryButton}</p>}
+        {!loading && !error && result?.partial && <p className="ds-wait">일부 법령·행정규칙 조회 실패{retryButton}</p>}
         {!loading && !error && result && (result.laws.length === 0
-          ? <p className="ds-wait">추출된 관련 법령이 없습니다.</p>
+          ? !result.partial && <p className="ds-wait">{result.keywords.length ? "추출된 관련 법령이 없습니다." : "조회할 법령명을 추출하지 못했습니다."}</p>
           : (
             <ul className="ds-mini">
               {result.laws.map((law, i) => (

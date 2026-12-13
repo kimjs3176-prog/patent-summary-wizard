@@ -1,3 +1,5 @@
+import { useSummaryTask } from "./summaryReady";
+import { titleDifference } from "@/lib/assessmentEvidence";
 import { useEffect, useState } from "react";
 import { Loader2, Link2 } from "lucide-react";
 import { PatentData } from "./types";
@@ -9,7 +11,7 @@ interface AiRecommendedPatent {
   assignee?: string;
   publicationDate?: string;
   snippet?: string;
-  similarityScore?: number;
+  matchedKeywords?: string[];
   relevanceGroup?: number;
 }
 
@@ -28,10 +30,16 @@ export function RelatedPatentsCompact({ patentData, onPatentClick }: Props) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const [partial, setPartial] = useState(false);
+  const [retry, setRetry] = useState(0);
+  const title = patentData.titleKo || patentData.title || "";
+  useSummaryTask("related", !!title && (loading || (!patents.length && !error)));
   useEffect(() => {
     let cancelled = false;
+    const controller = new AbortController();
     const run = async () => {
       if (!patentData?.title && !patentData?.titleKo) return;
+      setPartial(false);
       setLoading(true);
       setError(null);
       setPatents([]);
@@ -54,11 +62,13 @@ export function RelatedPatentsCompact({ patentData, onPatentClick }: Props) {
               patentNumber: patentData.patentNumber || patentData.displayNumber || "",
               sourcePatentNumbers,
             }),
+            signal: controller.signal,
             timeoutMs: 30000,
             retries: 1,
           }
         );
-        return res.json().catch(() => ({ success: false, patents: [] }));
+        if (!res.ok) throw new Error("조회 실패");
+        return res.json();
       };
 
       const dedupe = (list: AiRecommendedPatent[]) => {
@@ -72,11 +82,15 @@ export function RelatedPatentsCompact({ patentData, onPatentClick }: Props) {
 
       try {
         const json = await callRecommend();
-        const list: AiRecommendedPatent[] = json.success ? (json.patents || []) : [];
+        if (!json.success || !Array.isArray(json.patents)) throw new Error("조회 실패");
+        const list: AiRecommendedPatent[] = json.patents;
         const filtered = dedupe(list);
 
         if (cancelled) return;
-        if (filtered.length === 0) {
+        setPartial(!!json.partial);
+        if (json.partial && !filtered.length) {
+          setError("일부만 조회되어 유사특허 여부를 확인하지 못했습니다.");
+        } else if (filtered.length === 0) {
           setError("기능·특징이 유사한 특허를 찾지 못했습니다.");
         } else {
           setPatents(filtered.slice(0, 6));
@@ -88,28 +102,31 @@ export function RelatedPatentsCompact({ patentData, onPatentClick }: Props) {
       }
     };
     run();
-    return () => { cancelled = true; };
-  }, [patentData?.patentNumber, patentData?.displayNumber]);
+    return () => { cancelled = true; controller.abort(); };
+  }, [patentData, retry]);
 
   if (loading) {
     return (
-      <div className="flex items-center gap-2 py-3 text-[13px] text-[#6B7684]">
+      <div className="ais-pending flex items-center gap-2 py-3 text-[13px] text-[#6B7684]">
         <Loader2 className="w-4 h-4 animate-spin" />
         <span>기능·특징이 유사한 특허를 찾는 중…</span>
       </div>
     );
   }
 
+  const retryButton = <button type="button" className="ais-web-only ml-2 underline" onClick={() => setRetry(n => n + 1)}>다시 조회</button>;
   if (error) {
-    return <p className="text-[13px] text-[#6B7684] py-2">{error}</p>;
+    return <p className="text-[13px] text-[#6B7684] py-2">{error}{retryButton}</p>;
   }
 
   if (patents.length === 0) return null;
 
   return (
+    <>
+    {partial && <p className="ds-wait">일부 조회 결과입니다.{retryButton}</p>}
     <ul className="divide-y divide-[#E5E8EB]">
       {patents.map((p, i) => {
-        const score = p.similarityScore ?? 0;
+        const differences = titleDifference(title, p.title);
         return (
           <li key={p.patentId || i}>
             <button
@@ -125,21 +142,15 @@ export function RelatedPatentsCompact({ patentData, onPatentClick }: Props) {
                   {p.patentId}{p.assignee ? ` · ${truncate(p.assignee, 24)}` : ""}
                 </p>
               </div>
-              {score > 0 && (
-                <span
-                  className="shrink-0 text-[11px] font-bold px-2 py-0.5 rounded-full"
-                  style={{
-                    background: score >= 80 ? "#10B98115" : score >= 60 ? "#3B82F615" : "#E5E8EB",
-                    color: score >= 80 ? "#10B981" : score >= 60 ? "#3B82F6" : "#6B7684",
-                  }}
-                >
-                  유사도 {score}%
-                </span>
-              )}
             </button>
+            <div className="ais-web-only pl-6 pb-2 text-xs leading-relaxed text-slate-600">
+              {!!p.matchedKeywords?.length && <p>추천 단서 · {p.matchedKeywords.join(", ")}</p>}
+              {!!differences.length && <p>이 특허 제목에만 있는 표현 · {differences.join(", ")}</p>}
+            </div>
           </li>
         );
       })}
     </ul>
+    </>
   );
 }

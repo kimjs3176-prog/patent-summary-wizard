@@ -1,3 +1,4 @@
+import { assessmentEvidence, leadingIndices } from "@/lib/assessmentEvidence";
 import { useState, useMemo, useRef } from "react";
 import { Link } from "react-router-dom";
 import { X, Heart, Trash2, FolderPlus, Folder, Tag, Plus, Check } from "lucide-react";
@@ -146,15 +147,8 @@ export default function Compare() {
 
   // Find best (highest) value indices for highlighting
   const bestIndices = useMemo(() => {
-    const findMaxIdx = (getter: (p: FavoritePatent) => number | undefined | null): number => {
-      let maxIdx = -1;
-      let maxVal = -Infinity;
-      selectedPatents.forEach((p, i) => {
-        const v = getter(p);
-        if (v != null && v > maxVal) { maxVal = v; maxIdx = i; }
-      });
-      return maxIdx;
-    };
+    const findMaxIdx = (getter: (p: FavoritePatent) => number | undefined | null) =>
+      leadingIndices(selectedPatents.map(getter));
     return {
       total: findMaxIdx((p) => p.commercializationScore),
       tech: findMaxIdx((p) => p.commercializationDetails?.technologyScore),
@@ -442,6 +436,21 @@ export default function Compare() {
                     </thead>
                     <tbody>
                       <tr>
+                        <th scope="row" className="p-3 text-left text-xs font-medium text-muted-foreground">평가 자료</th>
+                        {selectedPatents.map(p => {
+                          const check = assessmentEvidence(p.patentData, p.commercializationDetails);
+                          return <td key={p.patentNumber} className="p-3 text-sm align-top">
+                            <b>{check.label}</b>
+                            {check.missing.length > 0 && <p className="mt-1 text-xs">추가 확인 · {check.missing.join(", ")}</p>}
+                            <p className="mt-1 text-xs text-muted-foreground">담은 날 · {new Date(p.addedAt).toLocaleDateString("ko-KR")}</p>
+                          </td>;
+                        })}
+                      </tr>
+                      <tr>
+                        <th scope="row" className="p-3 text-left text-xs font-medium text-muted-foreground">TRL 판정 근거</th>
+                        {selectedPatents.map(p => <td key={p.patentNumber} className="p-3 text-sm align-top">{p.commercializationDetails?.trlReason || "근거 미확인"}</td>)}
+                      </tr>
+                      <tr>
                         <td className="p-3 text-xs font-medium text-muted-foreground border-b border-border/30">출원인</td>
                         {selectedPatents.map((p) => (
                           <td key={p.patentNumber} className="p-3 text-sm border-b border-border/30">{p.patentData.assignee || "-"}</td>
@@ -487,7 +496,7 @@ export default function Compare() {
                         <td className="p-3 text-xs font-medium text-muted-foreground border-b border-border/30">TRL (기술성숙도)</td>
                         {selectedPatents.map((p, idx) => {
                           const trl = p.commercializationDetails?.trl;
-                          const isBest = idx === bestIndices.trl && selectedPatents.length > 1;
+                          const isBest = bestIndices.trl[idx] && selectedPatents.length > 1;
                           return (
                             <td key={p.patentNumber} className={`p-3 border-b border-border/30 ${isBest ? "bg-primary/5" : ""}`}>
                               {trl != null ? (
@@ -500,7 +509,7 @@ export default function Compare() {
                                       ))}
                                     </div>
                                   </div>
-                                  {isBest && <span className="text-[9px] font-bold text-primary px-1.5 py-0.5 rounded bg-primary/15">BEST</span>}
+                                  {isBest && <span className="text-[9px] font-bold text-primary px-1.5 py-0.5 rounded bg-primary/15">최고값</span>}
                                 </div>
                               ) : <span className="text-sm text-muted-foreground">-</span>}
                             </td>
@@ -510,14 +519,14 @@ export default function Compare() {
                       <tr>
                         <td className="p-3 text-xs font-medium text-muted-foreground border-b border-border/30">사업화 총점</td>
                         {selectedPatents.map((p, idx) => {
-                          const isBest = idx === bestIndices.total && selectedPatents.length > 1;
+                          const isBest = bestIndices.total[idx] && selectedPatents.length > 1;
                           return (
                             <td key={p.patentNumber} className={`p-3 border-b border-border/30 ${isBest ? "bg-primary/5" : ""}`}>
                               {p.commercializationScore != null ? (
                                 <div className="flex items-center gap-2">
                                   <span className={`text-2xl font-black ${getScoreColor(p.commercializationScore)}`}>{p.commercializationScore}</span>
                                   <span className={`text-lg font-bold ${getScoreColor(p.commercializationScore)}`}>{getGradeLabel(p.commercializationScore)}</span>
-                                  {isBest && <span className="text-[9px] font-bold text-primary px-1.5 py-0.5 rounded bg-primary/15 ml-auto">BEST</span>}
+                                  {isBest && <span className="text-[9px] font-bold text-primary px-1.5 py-0.5 rounded bg-primary/15 ml-auto">최고값</span>}
                                 </div>
                               ) : <span className="text-sm text-muted-foreground">-</span>}
                             </td>
@@ -527,7 +536,7 @@ export default function Compare() {
                       <tr>
                         <td className="p-3 text-xs font-medium text-muted-foreground border-b border-border/30">기술성</td>
                         {selectedPatents.map((p, idx) => {
-                          const isBest = idx === bestIndices.tech && selectedPatents.length > 1;
+                          const isBest = bestIndices.tech[idx] && selectedPatents.length > 1;
                           return (
                             <td key={p.patentNumber} className={`p-3 border-b border-border/30 ${isBest ? "bg-primary/5" : ""}`}>
                               {p.commercializationDetails?.technologyScore != null ? (
@@ -540,7 +549,7 @@ export default function Compare() {
                       <tr>
                         <td className="p-3 text-xs font-medium text-muted-foreground border-b border-border/30">시장성</td>
                         {selectedPatents.map((p, idx) => {
-                          const isBest = idx === bestIndices.market && selectedPatents.length > 1;
+                          const isBest = bestIndices.market[idx] && selectedPatents.length > 1;
                           return (
                             <td key={p.patentNumber} className={`p-3 border-b border-border/30 ${isBest ? "bg-primary/5" : ""}`}>
                               {p.commercializationDetails?.marketScore != null ? (
@@ -553,7 +562,7 @@ export default function Compare() {
                       <tr>
                         <td className="p-3 text-xs font-medium text-muted-foreground border-b border-border/30">사업성</td>
                         {selectedPatents.map((p, idx) => {
-                          const isBest = idx === bestIndices.business && selectedPatents.length > 1;
+                          const isBest = bestIndices.business[idx] && selectedPatents.length > 1;
                           return (
                             <td key={p.patentNumber} className={`p-3 border-b border-border/30 ${isBest ? "bg-primary/5" : ""}`}>
                               {p.commercializationDetails?.businessScore != null ? (
