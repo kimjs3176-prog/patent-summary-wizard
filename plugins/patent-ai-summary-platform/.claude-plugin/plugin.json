@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-plugin-manifest.json",
+  "name": "patent-ai-summary-platform",
+  "displayName": "Patent AI Summary Platform",
+  "version": "1.0.0",
+  "description": "Blueprint skill for building an institution-scoped patent search, AI summary, commercialization/TRL scoring and regulation-matching service on any patent office API, LLM and web stack.",
+  "author": {
+    "name": "Korea Agriculture Technology Promotion Agency (KOAT)",
+    "url": "https://github.com/kimjs3176-prog/patent-summary-wizard"
+  },
+  "homepage": "https://github.com/kimjs3176-prog/patent-summary-wizard/tree/main/plugins/patent-ai-summary-platform",
+  "repository": "https://github.com/kimjs3176-prog/patent-summary-wizard",
+  "license": "Apache-2.0",
+  "keywords": [
+    "patent",
+    "kipris",
+    "technology-transfer",
+    "trl",
+    "commercialization",
+    "summary",
+    "agriculture"
+  ],
+  "icon": "./assets/icon.png",
+  "documentationUrl": "https://github.com/kimjs3176-prog/patent-summary-wizard/blob/main/plugins/patent-ai-summary-platform/README.md",
+  "supportUrl": "https://github.com/kimjs3176-prog/patent-summary-wizard/issues"
+}

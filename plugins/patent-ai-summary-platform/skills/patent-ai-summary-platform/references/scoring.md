@@ -13,8 +13,10 @@ Three axes, each 0–100, weighted into a total with a letter grade.
 Clamp scores to **55–95**: a curated institutional portfolio has no true zeros, and
 uncapped LLM scores drift. Grades: S ≥ 90, A ≥ 80, B ≥ 70, C otherwise.
 
-Apply a VRIO/V-RAY style correction after the raw scores — value / rarity /
-imitability / organization checks that nudge ±5 rather than replacing the score.
+After the raw scores, apply a deterministic business-score correction based on a simple
+royalty-relief valuation model (V-RAY style: maturity, time to commercialization, market
+factors). Blend it with the model's business score and clamp the result, so the same
+inputs always give the same correction and the model is not asked for vague comments.
 
 ## TRL
 
