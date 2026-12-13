@@ -1,11 +1,18 @@
 import type { PatentData } from "@/components/PatentSummary/types";
 import type { CommercializationDetails } from "@/components/PatentSummary/commercialization";
 
+export function sourceAvailability(data?: PatentData | null) {
+  return {
+    claims: !!data?.claims?.some(c => c.trim()),
+    explanation: !!(data?.abstract?.trim() || data?.description?.trim()),
+  };
+}
+
 /** Completeness of inputs and explanations, not a probability of success. */
-export function assessmentEvidence(data: PatentData | undefined | null, details?: CommercializationDetails | null) {
+export function assessmentEvidence(data: PatentData | undefined | null, details?: CommercializationDetails | null, sources = sourceAvailability(data)) {
   const checks = [
-    ["청구항 원문", data?.claims?.some(c => c.trim())],
-    ["초록 또는 상세설명", data?.abstract?.trim() || data?.description?.trim()],
+    ["청구항 원문", sources.claims],
+    ["초록 또는 상세설명", sources.explanation],
     ["기술성·시장성·사업성 설명", details?.technologyReason?.trim() && details.marketReason?.trim() && details.businessReason?.trim()],
     ["TRL 판정 설명", details?.trl && details.trlReason?.trim()],
   ] as const;

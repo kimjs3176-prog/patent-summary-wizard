@@ -438,10 +438,10 @@ export default function Compare() {
                       <tr>
                         <th scope="row" className="p-3 text-left text-xs font-medium text-muted-foreground">평가 자료</th>
                         {selectedPatents.map(p => {
-                          const check = assessmentEvidence(p.patentData, p.commercializationDetails);
+                          const check = assessmentEvidence(p.patentData, p.commercializationDetails, p.sources);
                           return <td key={p.patentNumber} className="p-3 text-sm align-top">
-                            <b>{check.label}</b>
-                            {check.missing.length > 0 && <p className="mt-1 text-xs">추가 확인 · {check.missing.join(", ")}</p>}
+                            <b>{p.sources ? check.label : "원문 정보 미저장"}</b>
+                            {p.sources && check.missing.length > 0 && <p className="mt-1 text-xs">추가 확인 · {check.missing.join(", ")}</p>}
                             <p className="mt-1 text-xs text-muted-foreground">담은 날 · {new Date(p.addedAt).toLocaleDateString("ko-KR")}</p>
                           </td>;
                         })}

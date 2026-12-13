@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { parseTrl, parseScore, validAssessment } from "../../supabase/functions/analyze-commercialization/scoreValidation";
 import { completeResponse, lookupOutcome, lookupStatus, patentPage, usablePatentXml } from "../../supabase/functions/_shared/lookupOutcome";
 import { cacheApplicationEvidence, groundApplications, readApplicationEvidence } from "../../supabase/functions/summarize-patent/applicationGrounding";
-import { assessmentEvidence, leadingIndices, titleDifference } from "@/lib/assessmentEvidence";
+import { sourceAvailability, assessmentEvidence, leadingIndices, titleDifference } from "@/lib/assessmentEvidence";
 import { metaFromPayload } from "@/lib/summaryStream";
 
 describe("평가값 검증", () => {
@@ -42,6 +42,12 @@ describe("원문과 관심특허", () => {
     expect(result.content).toContain("초록 기재 용도");
     const meta = readApplicationEvidence(cacheApplicationEvidence(result.content, result.applications), { abstract });
     expect(metaFromPayload("data: " + JSON.stringify({ meta }))?.applications?.[0].source).toBe("abstract");
+  });
+  it("저장용 원문을 덜어낸 후에도 평가 자료 개수는 같다", () => {
+    const full = { claims: ["청구항 1"], description: "기술 설명" };
+    const saved = sourceAvailability(full);
+    expect(saved).toEqual({ claims: true, explanation: true });
+    expect(assessmentEvidence({}, null, saved)).toEqual(assessmentEvidence(full));
   });
   it("동점은 함께 표시하고 결측 시 순위를 유보한다", () => {
     expect(leadingIndices([70, 80, 80])).toEqual([false, true, true]);

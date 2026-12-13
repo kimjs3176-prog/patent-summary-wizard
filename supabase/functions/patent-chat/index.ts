@@ -95,7 +95,7 @@ async function loadTrends(): Promise<(TrendSnapshotLike & { updatedAt?: string }
   return json?.success ? json : null;
 }
 
-async function searchPatents(body: Record<string, unknown>, forwardedFor: string | null): Promise<PatentHit[]> {
+async function searchPatents(body: Record<string, unknown>, forwardedFor: string | null): Promise<{ hits: PatentHit[]; partial: boolean }> {
   const key = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 60_000);
@@ -111,12 +111,13 @@ async function searchPatents(body: Record<string, unknown>, forwardedFor: string
       },
       body: JSON.stringify(body),
     });
-    if (!res.ok) { await res.body?.cancel(); return []; }
+    if (!res.ok) { await res.body?.cancel(); throw new Error("HTTP " + res.status); }
     const data = await res.json();
-    return Array.isArray(data?.patents) ? data.patents : [];
+    if (!data?.success || !Array.isArray(data.patents)) throw new Error("invalid search response");
+    return { hits: data.patents, partial: !!data.partial };
   } catch (e) {
     console.warn("[patent-chat] search failed", e instanceof Error ? e.message : e);
-    return [];
+    throw e;
   } finally {
     clearTimeout(timer);
   }
@@ -185,6 +186,7 @@ Deno.serve(async (req) => {
             return output;
           } catch (e) {
             console.warn(`[patent-chat] ${tool} failed`, e instanceof Error ? e.message : e);
+            if (tool === "search") facts.특허_조회상태 = "조회 실패. 특허가 없다고 결론짓지 말고 재시도를 안내하세요.";
             send({ type: "tool-error", id, errorText: "자료를 불러오지 못했습니다." });
             return null;
           }
@@ -211,20 +213,20 @@ Deno.serve(async (req) => {
 
         if (plan.query) {
           jobs.push(runTool("search", { 검색어: plan.query }, async () => {
-            const hits = await searchPatents({ keyword: plan.query }, forwardedFor);
+            const { hits, partial } = await searchPatents({ keyword: plan.query }, forwardedFor);
             const cards = buildCards(hits, await scoresFor(hits));
-            facts.특허_검색 = { 검색어: plan.query, 결과수: hits.length, 특허: cardFacts(cards) };
-            return { query: plan.query, total: hits.length, cards };
+            facts.특허_검색 = { 검색어: plan.query, 조회범위: partial ? "일부 결과만 확인. 전체 건수로 해석 금지" : "정상", 결과수: hits.length, 특허: cardFacts(cards) };
+            return { query: plan.query, partial, total: hits.length, cards };
           }));
         } else if (plan.recommendFromTrend) {
           jobs.push(trendJob.then(async (out) => {
             const field = (out as { recommendField?: { id: string; label: string } } | null)?.recommendField;
             if (!field) return;
             await runTool("search", { 분야: field.label, 기준: "최근 출원 순" }, async () => {
-              const hits = await searchPatents({ keyword: field.label, fieldId: field.id }, forwardedFor);
+              const { hits, partial } = await searchPatents({ keyword: field.label, fieldId: field.id }, forwardedFor);
               const cards = buildCards(hits, await scoresFor(hits), { newestFirst: true });
-              facts.추천_분야_특허 = { 분야: field.label, 선정이유: "기준연도 출원 증가율이 가장 높은 분야(출원 10건 이상)", 결과수: hits.length, 특허: cardFacts(cards) };
-              return { query: field.label, field: field.label, total: hits.length, cards };
+              facts.추천_분야_특허 = { 분야: field.label, 선정이유: "기준연도 출원 증가율이 가장 높은 분야(출원 10건 이상)", 조회범위: partial ? "일부 결과만 확인. 전체 건수로 해석 금지" : "정상", 결과수: hits.length, 특허: cardFacts(cards) };
+              return { query: field.label, field: field.label, partial, total: hits.length, cards };
             });
           }));
         }

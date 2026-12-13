@@ -253,6 +253,7 @@ export default function PatentFinder() {
       }
       setData(res);
       setDataForm(f);
+      if (res.partial) return;
       saveLast(f, res);
       const record: FinderRun = { id: String(started), at: new Date(started).toISOString(), form: f, data: res };
       setHistory((prev) => {
@@ -481,6 +482,10 @@ export default function PatentFinder() {
 
             {!loading && data && (
               <div className="space-y-4">
+                {data.partial && <p role="status" className="text-sm text-amber-900 bg-amber-50 p-3 rounded-lg">
+                  일부 조회에 실패해 확인된 후보만 평가했습니다.
+                  <button type="button" className="ml-2 underline" onClick={() => void run(dataForm ?? form)}>다시 조회</button>
+                </p>}
                 <div className="finder-panel rounded-2xl border border-border/60 bg-card p-4">
                   <div className="flex flex-wrap items-baseline justify-between gap-2">
                     <p className="text-base font-bold text-foreground">

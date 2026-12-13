@@ -45,6 +45,7 @@ export interface FinderResult {
 }
 
 export interface FinderResponse {
+  partial?: boolean;
   success: boolean;
   error?: string;
   /** The request ran past the client timeout (or the edge runtime's limit); the page offers a retry. */
@@ -143,6 +144,7 @@ export const finderFormKey = (f: FinderForm) =>
 export function slimFinderResponse(data: FinderResponse): FinderResponse {
   return {
     success: data.success === true,
+    ...(data.partial ? { partial: true } : {}),
     terms: (Array.isArray(data.terms) ? data.terms : []).slice(0, 8).map((t) => str(t, 40)),
     need: str(data.need, 120),
     candidateCount: typeof data.candidateCount === "number" ? data.candidateCount : 0,

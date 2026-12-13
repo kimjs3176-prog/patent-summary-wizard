@@ -1,3 +1,4 @@
+import { sourceAvailability } from "@/lib/assessmentEvidence";
 import { useState, useCallback, useEffect, useRef } from "react";
 import { toast } from "sonner";
 import { PatentData } from "@/components/PatentSummary/types";
@@ -6,6 +7,7 @@ import { CommercializationDetails } from "@/components/PatentSummary/commerciali
 export interface FavoritePatent {
   patentNumber: string;
   patentData: PatentData;
+  sources?: ReturnType<typeof sourceAvailability>;
   commercializationScore?: number | null;
   commercializationDetails?: CommercializationDetails | null;
   summary?: string;
@@ -121,7 +123,7 @@ export function useFavoritePatents() {
     setFavorites((prev) => {
       if (prev.some((p) => p.patentNumber === patent.patentNumber)) return prev;
       const { summary: _summary, ...rest } = patent;
-      return [...prev, { ...rest, patentData: slimPatentData(patent.patentData), addedAt: new Date().toISOString() }];
+      return [...prev, { ...rest, sources: sourceAvailability(patent.patentData), patentData: slimPatentData(patent.patentData), addedAt: new Date().toISOString() }];
     });
   }, []);
 
@@ -134,7 +136,10 @@ export function useFavoritePatents() {
     setFavorites((prev) => prev.map((p) => {
       if (p.patentNumber !== patentNumber) return p;
       const next = { ...p, ...patch };
-      if (patch.patentData) next.patentData = slimPatentData(patch.patentData);
+      if (patch.patentData) {
+        next.sources = sourceAvailability(patch.patentData);
+        next.patentData = slimPatentData(patch.patentData);
+      }
       delete (next as { summary?: string }).summary;
       return next;
     }));

@@ -1,3 +1,4 @@
+import { sourceAvailability } from "@/lib/assessmentEvidence";
 import { useEffect, useRef, useState, useMemo } from "react";
 import { Share2, Sparkles } from "lucide-react";
 import { toast } from "sonner";
@@ -126,9 +127,9 @@ function TossPatentSummaryInner({
     if (!patentNumber || score == null || !details) return;
     const stored = favorites.find((f) => f.patentNumber === patentNumber);
     if (stored && (stored.commercializationScore == null || !stored.commercializationDetails)) {
-      updateFavorite(patentNumber, { commercializationScore: score, commercializationDetails: details });
+      updateFavorite(patentNumber, { commercializationScore: score, commercializationDetails: details, sources: sourceAvailability(patentData) });
     }
-  }, [favorites, patentNumber, score, details, updateFavorite]);
+  }, [favorites, patentNumber, score, details, updateFavorite, patentData]);
 
   const registrationNumberForLookup =
     patentData?.registrationNumber || (patentData && patentData.searchType !== 'application' ? patentNumber : undefined);
