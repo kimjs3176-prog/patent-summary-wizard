@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 interface SummaryReadyValue {
   pendingCount: number;
@@ -33,13 +33,13 @@ export function useSummaryPending(): number {
 
 /** 로딩 중인 동안 요약서 준비 상태를 '대기'로 표시한다. */
 export function useSummaryTask(name: string, active: boolean) {
-  const ctx = useContext(SummaryReadyContext);
+  const setTask = useContext(SummaryReadyContext)?.setTask;
   const keyRef = useRef(`${name}-${Math.random().toString(36).slice(2, 8)}`);
 
-  useEffect(() => {
-    if (!ctx) return;
+  useLayoutEffect(() => {
+    if (!setTask) return;
     const key = keyRef.current;
-    ctx.setTask(key, active);
-    return () => ctx.setTask(key, false);
-  }, [ctx, active]);
+    setTask(key, active);
+    return () => setTask(key, false);
+  }, [setTask, active]);
 }

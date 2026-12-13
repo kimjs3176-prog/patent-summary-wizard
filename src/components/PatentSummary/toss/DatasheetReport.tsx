@@ -1,3 +1,5 @@
+import { EvidencePanel } from "./EvidencePanel";
+import type { SummaryGenerationMeta } from "../types";
 import type { PatentSummaryProps as BasePatentSummaryProps } from "../types";
 import type { CommercializationDetails } from "../commercialization";
 import type { GovtPatentData } from "../GovtPatentInfo";
@@ -23,6 +25,7 @@ interface Props {
   sections: MdSection[]; isStreaming: boolean; annotate: (text: string) => React.ReactNode;
   onRelatedPatentClick: BasePatentSummaryProps["onRelatedPatentClick"];
   /** 요약서 생성 시각(ISO). 2쪽 바닥글에 'AI 분석 참고자료 · 생성 날짜'로 찍는다 */
+  meta?: SummaryGenerationMeta | null;
   generatedAt?: string | null;
   /** 원문에서 근거를 확인하지 못한 활용 용도. 본문 대신 '어디에 쓸 수 있나요?' 아래 참고 문구로만 알린다. */
   unverifiedApplications?: string[] | null;
@@ -74,6 +77,7 @@ export function DatasheetReport(p: Props) {
             : at("tech")}
           {slots.invention.length > 0 ? slots.invention.map((i, n) => prose(i, n === 0 ? figure : undefined)) : figure}
           {at("use")}
+          {!isStreaming && !p.scoreLoading && <EvidencePanel data={patentData} details={p.details} meta={p.meta} />}
           {useNote && (
             <p className="ds-use-note">※ 위 활용 설명 중 원문에서 근거를 확인하지 못한 용도는 청구항·명세서와 대조해 확인해 주세요.</p>
           )}

@@ -70,7 +70,7 @@ export function ScoreStrip({ score, scoreSummary, scoreLoading, details, trl, tr
       <div className="ds-score-main">
         <b className="ds-note-t">사업화 점수</b>
         {score == null ? (
-          <p className="ds-wait">{scoreLoading ? <><Loader2 className="w-3.5 h-3.5 animate-spin inline mr-1" />분석 중…</> : "점수 없음"}</p>
+          <p className={scoreLoading ? "ds-wait ais-pending" : "ds-wait"}>{scoreLoading ? <><Loader2 className="w-3.5 h-3.5 animate-spin inline mr-1" />분석 중…</> : "평가 보류"}</p>
         ) : (
           <p className="ds-big"><b>{score}</b><span>/ 100 · {scoreSummary}</span></p>
         )}

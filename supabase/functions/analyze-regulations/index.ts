@@ -1,3 +1,4 @@
+import { lookupOutcome, lookupStatus, completeResponse } from "../_shared/lookupOutcome.ts";
 import { AI_GATEWAY_URL, aiModel } from "../_shared/aiConfig.ts";
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { corsHeaders } from "npm:@supabase/supabase-js@2/cors";
@@ -37,7 +38,7 @@ interface RegulationResult {
 }
 
 // 법령 검색명과 검색 선택 규칙이 바뀌면 버전도 올려 이전 결과를 재사용하지 않는다.
-const REGULATION_CACHE_VERSION = "official-law-admrul-v1";
+const REGULATION_CACHE_VERSION = "official-law-admrul-v2";
 const REGULATION_CACHE = new TtlCache<Response>(24 * 60 * 60 * 1000, 100);
 
 async function callAI(prompt: string): Promise<string> {
@@ -117,15 +118,17 @@ async function fetchLawSearch(url: string): Promise<any | null> {
   return null;
 }
 
-async function searchLaw(
-  oc: string,
-  query: string,
-  target: SearchTarget,
-): Promise<RegulationLaw[]> {
-  return parseRegulations(
-    await fetchLawSearch(regulationSearchUrl(oc, query, target)),
-    target,
-  );
+const lawHits = new TtlCache<RegulationLaw[]>(5 * 60_000, 200);
+async function searchLaw(oc: string, query: string, target: SearchTarget) {
+  return lawHits.getOrLoad(JSON.stringify([target, query]), async () => {
+    const data = await fetchLawSearch(regulationSearchUrl(oc, query, target));
+    const root = target === "law" ? data?.LawSearch : data?.AdmRulSearch;
+    const hits = parseRegulations(data, target);
+    if (!hits.length && !/^0$/.test(String(root?.totalCnt ?? root?.totalCount))) {
+      throw new Error("공식 조회 응답 확인 실패");
+    }
+    return hits;
+  });
 }
 
 serve(
@@ -177,9 +180,9 @@ serve(
           );
         }
         const { patentNumber, patentData } = input.data;
-        const cacheKey = `${REGULATION_CACHE_VERSION}:${
-          patentNumber.replace(/\D/g, "") || patentNumber.trim()
-        }`;
+        const cacheKey = JSON.stringify([REGULATION_CACHE_VERSION, patentNumber,
+          (patentData.titleKo || patentData.title || "").slice(0, 300),
+          patentData.abstract?.slice(0, 1500), patentData.claims?.[0]?.slice(0, 800)]);
         const cached = REGULATION_CACHE.get(cacheKey);
         if (cached) {
           logger.info("cache.hit", { scope: "regulation" });
@@ -223,8 +226,8 @@ JSON 형식:
           const aiStartedAt = Date.now();
           const aiRaw = await callAI(prompt);
           const parsedJson = extractJson(aiRaw);
-          const parsed = parsedJson ||
-            { keywords: [], reasons: {}, summary: "" };
+          if (!parsedJson || !Array.isArray(parsedJson.keywords) || !Array.isArray(parsedJson.administrativeKeywords)) throw new Error("검색어 분석 실패");
+          const parsed = parsedJson;
           const lawKeywords = regulationQueries(parsed.keywords);
           const administrativeKeywords = regulationQueries(
             parsed.administrativeKeywords,
@@ -248,9 +251,12 @@ JSON 형식:
             })),
           ];
           const lawStartedAt = Date.now();
-          const results = await Promise.all(
+          const settled = await Promise.allSettled(
             queries.map(({ query, target }) => searchLaw(OC, query, target)),
           );
+          const results = settled.map(r => r.status === "fulfilled" ? r.value : []);
+          const outcome = queries.length ? lookupOutcome(queries.length, settled.filter(r => r.status === "rejected").length)
+            : { success: true, partial: false };
           logger.info("law.search", {
             durationMs: Date.now() - lawStartedAt,
             queries: keywords.length,
@@ -264,10 +270,11 @@ JSON 형식:
             summary: parsed.summary || "",
           };
 
-          return new Response(JSON.stringify({ success: true, ...result }), {
+          return new Response(JSON.stringify({ ...outcome, ...result }), {
+            status: lookupStatus(outcome),
             headers: { ...corsHeaders, "Content-Type": "application/json" },
           });
-        }, (response) => response.ok)).clone();
+        }, completeResponse)).clone();
       } catch (e) {
         logger.error("request.error", { error: e });
         if (e instanceof AiUnavailableError) {

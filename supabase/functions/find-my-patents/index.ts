@@ -108,7 +108,7 @@ async function planSearchTerms(b: Body): Promise<{ terms: string[]; need: string
   }
 }
 
-async function searchTerm(term: string, forwardedFor: string | null, budget: AbortSignal): Promise<Array<Record<string, unknown>>> {
+async function searchTerm(term: string, forwardedFor: string | null, budget: AbortSignal, onPartial: () => void): Promise<Array<Record<string, unknown>>> {
   const url = `${Deno.env.get("SUPABASE_URL")}/functions/v1/search-patents`;
   const key = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
   // Aborts on this call's own timeout or when the whole retrieval budget runs out.
@@ -129,10 +129,13 @@ async function searchTerm(term: string, forwardedFor: string | null, budget: Abo
       },
       body: JSON.stringify({ keyword: term }),
     });
-    if (!res.ok) { console.warn(`[find-my-patents] search "${term}" ${res.status}`); return []; }
+    if (!res.ok) throw new Error("HTTP " + res.status);
     const data = await res.json();
-    return Array.isArray(data?.patents) ? data.patents : [];
+    if (!data?.success || !Array.isArray(data.patents)) throw new Error("invalid search response");
+    if (data.partial) onPartial();
+    return data.patents;
   } catch (e) {
+    onPartial();
     console.warn(`[find-my-patents] search "${term}" failed`, e instanceof Error ? e.message : e);
     return [];
   } finally {
@@ -150,11 +153,12 @@ async function retrieveGroups(terms: string[], forwardedFor: string | null) {
   const budget = new AbortController();
   const budgetTimer = setTimeout(() => budget.abort(), RETRIEVAL_BUDGET_MS);
   const found: Array<Array<Record<string, unknown>>> = terms.map(() => []);
+  let partial = false;
   let next = 0;
   const worker = async () => {
     while (next < terms.length && !budget.signal.aborted) {
       const i = next++;
-      found[i] = await searchTerm(terms[i], forwardedFor, budget.signal);
+      found[i] = await searchTerm(terms[i], forwardedFor, budget.signal, () => { partial = true; });
     }
   };
   try {
@@ -163,7 +167,7 @@ async function retrieveGroups(terms: string[], forwardedFor: string | null) {
     clearTimeout(budgetTimer);
   }
   if (budget.signal.aborted) console.warn(`[find-my-patents] retrieval budget reached after ${next}/${terms.length} terms`);
-  return terms.map((term, i) => ({ term, patents: found[i] }));
+  return { partial: partial || budget.signal.aborted, groups: terms.map((term, i) => ({ term, patents: found[i] })) };
 }
 
 async function attachTrl(candidates: FinderCandidate[]) {
@@ -251,10 +255,13 @@ Deno.serve(async (req) => {
     if (!terms.length) return jsonResponse({ success: false, error: "검색어를 만들 수 없습니다. 아이템을 조금 더 구체적으로 적어 주세요." }, 400);
 
     const forwardedFor = req.headers.get("x-forwarded-for");
-    const groups = await retrieveGroups(terms, forwardedFor);
+    const { groups, partial } = await retrieveGroups(terms, forwardedFor);
     mark("search");
 
     const candidates = mergeCandidates(groups, body.item);
+    if (partial && !candidates.length) {
+      return jsonResponse({ success: false, error: "특허 조회가 불완전해 후보를 확인하지 못했습니다. 다시 시도해 주세요." }, 503);
+    }
     if (!candidates.length) {
       return jsonResponse({ success: true, terms, need, candidateCount: 0, results: [] });
     }
@@ -265,8 +272,8 @@ Deno.serve(async (req) => {
     mark("rank");
     console.log(`[find-my-patents] timings ms ${JSON.stringify(marks)} candidates=${candidates.length}`);
     const results = buildResults(ranked, candidates, body.readiness);
-    const payload = { success: true, terms, need, candidateCount: candidates.length, results };
-    if (results.length) {
+    const payload = { success: true, partial, terms, need, candidateCount: candidates.length, results };
+    if (!partial && results.length) {
       CACHE.set(cacheKey, { at: Date.now(), payload });
       if (CACHE.size > 100) { const k = CACHE.keys().next().value; if (k) CACHE.delete(k); }
     }

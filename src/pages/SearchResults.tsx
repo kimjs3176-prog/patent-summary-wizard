@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { useSearchParams, useNavigate, useLocation, useNavigationType, Link } from "react-router-dom";
 import { Search, ArrowLeft, Loader2, ChevronLeft, ChevronRight, Sparkles, User, FileSignature, Info } from "lucide-react";
 import { useSiteSettings } from "@/hooks/useSiteSettings";
@@ -51,6 +51,7 @@ export default function SearchResults() {
   const filtered = useMemo(() => applySearchFilters(results, filters), [results, filters]);
   const favorites = useCardFavorites();
 
+  const [partial, setPartial] = useState(false);
   const [searchError, setSearchError] = useState("");
   const [retryNonce, setRetryNonce] = useState(0);
   const [suggestions, setSuggestions] = useState<string[]>([]);
@@ -89,6 +90,10 @@ export default function SearchResults() {
     const isCancelled = () => cancelled;
     const cacheKey = searchCacheKey(keyword, fieldId);
     const cached = readSearchCache(cacheKey);
+    setPartial(false);
+    setTotalCount(0);
+    setExtractedKeywords([]);
+    setAiIntent("");
     setSearchError("");
     setSuggestions([]);
     setCorrected("");
@@ -132,13 +137,14 @@ export default function SearchResults() {
                 ? Math.round(result.droppedByRelevance)
                 : 0,
           };
-          writeSearchCache(cacheKey, found);
+          setPartial(!!result.partial);
+          if (!result.partial) writeSearchCache(cacheKey, found);
           setResults(found.patents);
           setTotalCount(found.totalCount);
           setExtractedKeywords(found.extractedKeywords);
           setAiIntent(found.intent);
           setDroppedByRelevance(found.dropped);
-          if (result.patents.length === 0) fetchSuggestions(keyword, isCancelled);
+          if (!result.partial && result.patents.length === 0) fetchSuggestions(keyword, isCancelled);
         } else {
           setSearchError(
             response.status === 429
@@ -190,14 +196,25 @@ export default function SearchResults() {
     rememberScroll(location.key, window.scrollY);
     navigate(`/?patent=${encodeURIComponent(patentNumber)}`);
   };
-  const restoredFor = useRef<string | null>(null);
+  const hasPage = paginatedResults.length > 0;
   useLayoutEffect(() => {
-    if (navigationType !== "POP" || restoredFor.current === location.key || isLoading || paginatedResults.length === 0) return;
-    restoredFor.current = location.key;
+    if (navigationType !== "POP" || isLoading || !hasPage) return;
     const y = recallScroll(location.key);
-    // html 의 부드러운 스크롤을 거치지 않고 바로 그 자리에 둔다 (맨 위에서 미끄러져 내려오지 않게)
-    if (y !== undefined) window.scrollTo({ top: y, behavior: "instant" as ScrollBehavior });
-  });
+    if (y === undefined) return;
+    // Correct layout shifts during navigation, but never fight a reader's own scroll.
+    const restore = () => window.scrollTo({ top: y, behavior: "instant" as ScrollBehavior });
+    restore();
+    const frame = requestAnimationFrame(restore);
+    const timers = [100, 300, 650].map(ms => window.setTimeout(restore, ms));
+    const events = ["wheel", "touchstart", "pointerdown", "keydown"];
+    const stop = () => {
+      cancelAnimationFrame(frame);
+      timers.forEach(id => window.clearTimeout(id));
+      events.forEach(event => window.removeEventListener(event, stop));
+    };
+    events.forEach(event => window.addEventListener(event, stop, { passive: true }));
+    return stop;
+  }, [navigationType, location.key, isLoading, hasPage]);
 
   const handlePatentClick = (patentId: string) => openSummary(patentId);
 
@@ -268,7 +285,7 @@ export default function SearchResults() {
                 </span>
               </div>
               <p className="text-sm text-muted-foreground">
-                {isLoading ? "AI가 검색어를 분석하고 특허를 찾고 있습니다…" : `총 ${totalCount}건의 특허 발견 · ${results.length}건 표시`}
+                {isLoading ? "AI가 검색어를 분석하고 특허를 찾고 있습니다…" : searchError ? "검색을 완료하지 못했습니다." : partial ? `일부 조회 · ${results.length}건 표시` : `총 ${totalCount}건의 특허 발견 · ${results.length}건 표시`}
               </p>
               {!isLoading && extractedKeywords.length > 0 && (
                 <div className="flex items-center gap-1.5 mt-1.5 flex-wrap">
@@ -284,6 +301,12 @@ export default function SearchResults() {
           </div>
         </div>
 
+        {partial && !isLoading && (
+          <div role="status" className="my-4 rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-950">
+            일부 조회에 실패했습니다. 전체 검색 결과를 확인하려면 다시 시도해 주세요.
+            <Button variant="outline" className="ml-2" onClick={() => setRetryNonce(n => n + 1)}>다시 조회</Button>
+          </div>
+        )}
         {fieldName && !isLoading && results.length > 0 && (
           <Suspense fallback={null}>
             <FieldTrendPanel fieldName={fieldName} results={results} />
@@ -525,7 +548,7 @@ export default function SearchResults() {
         )}
 
         {/* Empty state */}
-        {!isLoading && !searchError && results.length === 0 && keyword && (
+        {!isLoading && !partial && !searchError && results.length === 0 && keyword && (
           <div className="text-center py-20">
             <div className="w-16 h-16 rounded-2xl mx-auto mb-4 flex items-center justify-center bg-secondary border border-border/50">
               <Search className="w-7 h-7 text-muted-foreground" />

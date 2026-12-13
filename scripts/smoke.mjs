@@ -343,10 +343,16 @@ for (const width of WIDTHS) {
   const fx = JSON.parse(fs.readFileSync(new URL("./fixtures/summary-10-2080834.json", import.meta.url), "utf8"));
   const pageCount = (buf) => (buf.toString("latin1").match(/\/Type\s*\/Page[^s]/g) || []).length;
   const p = await page(1280);
+  let releaseRelated;
+  const holdRelated = new Promise(resolve => { releaseRelated = resolve; });
   // 바깥 요청은 막은 채, 요약서에 필요한 함수 응답만 저장본으로 돌려준다 (나중에 등록한 route가 먼저 잡는다)
   await p.context().route(/\/functions\/v1\/([a-z-]+)/, (r) => {
     const name = r.request().url().match(/\/functions\/v1\/([a-z-]+)/)[1];
     if (name === "proxy-image") return r.fulfill({ status: 200, contentType: "image/png", body: Buffer.from(fx.figurePng, "base64") });
+    if (name === "recommend-similar-patents") {
+      const f = fx.functions[name];
+      return holdRelated.then(() => r.fulfill({ status: f.status, contentType: f.contentType, body: f.body }));
+    }
     const f = fx.functions[name];
     return f ? r.fulfill({ status: f.status, contentType: f.contentType, body: f.body }) : r.abort();
   });
@@ -354,6 +360,14 @@ for (const width of WIDTHS) {
   await p.addInitScript(() => { window.print = () => { window.__printed = (window.__printed || 0) + 1; }; });
   try {
     await p.goto(`${BASE}/?patent=${fx.patent}`, { waitUntil: "load", timeout: 30000 });
+    await p.locator("#sec-related .ais-pending").waitFor({ timeout: 20000 });
+    await p.waitForFunction(() => document.querySelector(".ds-reg") && !document.querySelector(".ds-reg .animate-spin, #sec-score .animate-spin"), null, { timeout: 20000 });
+    if (await p.locator("button:has-text('인쇄')").first().isEnabled() || await p.locator("button:has-text('PDF 다운로드')").count()) {
+      fail(where, "유사특허 대기 중 출력 가능");
+    }
+    releaseRelated();
+    await p.locator("#sec-related .ais-pending").waitFor({ state: "detached" });
+    await p.locator("details.ais-web-only summary").first().click();
     await p.waitForFunction(() => document.querySelectorAll(".ds-sheet").length === 2 && document.querySelectorAll(".ds-text").length >= 5 && !document.querySelector(".ds .animate-spin"), null, { timeout: 30000 });
     await p.waitForTimeout(1500);
     await p.locator("button:has-text('인쇄')").first().click();

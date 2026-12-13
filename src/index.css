@@ -1714,3 +1714,12 @@ body.ais-printing .ais-print-target .ds-text p, .ais-ds-capture .ds-text p { lin
 
 /* 동영상도 키보드로 갔을 때 초점 테두리가 보이게 (브라우저 기본 컨트롤만으로는 표시가 없다) */
 video:focus, video:focus-within { outline: 2px solid hsl(var(--ring)); outline-offset: 2px; }
+
+/* Expanded evidence and retry controls are interactive only. */
+.ais-ds-capture .ais-web-only, body.ais-printing .ais-web-only { display: none !important; }
+@media print { .ais-web-only { display: none !important; } }
+@media print {
+  body .ais-print-target .ais-pending { font-size: 0 !important; }
+  body .ais-print-target .ais-pending > * { display: none !important; }
+  body .ais-print-target .ais-pending::after { content: "확인 보류"; font-size: 9pt; }
+}

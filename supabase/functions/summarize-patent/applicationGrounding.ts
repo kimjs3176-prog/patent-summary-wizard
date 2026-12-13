@@ -3,7 +3,7 @@ import type { GroundingSource } from "./summaryGrounding.ts";
 export interface GroundedApplication {
   label: string;
   claimed_in_claims: boolean;
-  source: "claims" | "description";
+  source: "claims" | "abstract" | "description";
   evidence: string;
 }
 
@@ -45,20 +45,22 @@ export function groundApplications(summary: string, source: GroundingSource | nu
   const applications: GroundedApplication[] = [];
   const unverified: string[] = [];
   const claims = normalize(Array.isArray(source?.claims) ? source.claims.join("\n") : source?.claims ?? "");
-  const description = normalize([source?.abstract, source?.description].filter(Boolean).join("\n"));
+  const abstract = normalize(source?.abstract ?? "");
+  const description = normalize(source?.description ?? "");
   const content = summary.replace(/\[\[용도\|([^|\]\n]*)\|([^|\]\n]*)\|([^\]\n]*)\]\]/g, (_full, kind: string, rawLabel: string, rawEvidence: string) => {
     const label = normalize(rawLabel);
     const evidence = normalize(rawEvidence);
     const valid = label.length >= 2 && label.length <= 60 && evidence.length >= 15 && evidence.length <= 200 && evidence.includes(label);
     const inClaims = valid && kind === "청구항" && /(?:용|제조|생산|처리|방제|치료|예방|검출|진단|재배|발효|추출)/.test(evidence) && claims.includes(evidence);
+    const inAbstract = valid && abstract.includes(evidence);
     const inDescription = valid && description.includes(evidence);
     // 근거를 못 찾은 용도는 본문에 문장을 넣지 않는다(읽는 사람이 두 번 읽게 된다). 아래 참고 문구로만 알린다.
-    if (!inClaims && !inDescription) {
+    if (!inClaims && !inAbstract && !inDescription) {
       unverified.push(label || "활용 설명");
       return "";
     }
-    applications.push({ label, claimed_in_claims: inClaims, source: inClaims ? "claims" : "description", evidence });
-    return `**${inClaims ? "청구항 명시 용도" : "명세서 일반 용도"}: ${label}**. `;
+    applications.push({ label, claimed_in_claims: inClaims, source: inClaims ? "claims" : inAbstract ? "abstract" : "description", evidence });
+    return `**${inClaims ? "청구항 명시 용도" : inAbstract ? "초록 기재 용도" : "상세설명 기재 용도"}: ${label}**. `;
   });
   // Never expose malformed machine markers as a confirmed claim.
   const cleaned = content

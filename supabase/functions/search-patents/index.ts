@@ -1,3 +1,4 @@
+import { patentPage, lookupOutcome, usablePatentXml, lookupStatus } from "../_shared/lookupOutcome.ts";
 import { AI_GATEWAY_URL, aiModel } from "../_shared/aiConfig.ts";
 import { KEYWORD_NOUN_RULE } from "../_shared/keywordTerms.ts";
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
@@ -528,10 +529,10 @@ serve(withRequestLog(FN, async (req: Request, logger: RequestLogger): Promise<Re
         url.searchParams.set("patent", "true");
         url.searchParams.set("utility", "true");
         kiprisStats.calls++;
-        const res = await fetchWithRetry(url.toString(), {}, { retries: 1, timeoutMs: 12000, baseDelay: 500 });
-        kiprisStats.statuses[res.status] = (kiprisStats.statuses[res.status] ?? 0) + 1;
-        const text = await res.text();
-        if (res.ok && !text.includes("<successYN>N</successYN>")) {
+        const { status, text } = await patentPage([org.name, field, kw], () =>
+          fetchWithRetry(url.toString(), {}, { retries: 1, timeoutMs: 12000, baseDelay: 500 }));
+        kiprisStats.statuses[status] = (kiprisStats.statuses[status] ?? 0) + 1;
+        if (status === 200 && usablePatentXml(text)) {
           const parsed = parsePatentsFromXml(text, org.name);
           kiprisStats.hits += parsed.length;
           return parsed;
@@ -577,9 +578,10 @@ serve(withRequestLog(FN, async (req: Request, logger: RequestLogger): Promise<Re
       const relevant = [...matched, ...(matched.length < 10 ? unknown : [])]
         .sort((a, b) => (b.applicationDate || "").localeCompare(a.applicationDate || ""));
       logger.info("search.done", { mode: "field", fieldId, matched: matched.length, candidates: allPatents.length, kipris: kiprisStats });
-      const payload = { success: true, patents: relevant.slice(0, 100), keyword: keyword.trim(), totalCount: relevant.length, recommendedQueries: terms, fieldId };
-      if (relevant.length > 0) SEARCH_CACHE.set(cacheKey, { at: Date.now(), payload });
-      return new Response(JSON.stringify(payload), { headers: { ...corsHeaders, "Content-Type": "application/json" } });
+      const outcome = lookupOutcome(kiprisStats.calls, kiprisStats.failed + kiprisStats.upstreamErrors);
+      const payload = { ...outcome, patents: relevant.slice(0, 100), keyword: keyword.trim(), totalCount: relevant.length, recommendedQueries: terms, fieldId };
+      if (outcome.success && !outcome.partial && relevant.length > 0) SEARCH_CACHE.set(cacheKey, { at: Date.now(), payload });
+      return new Response(JSON.stringify(payload), { status: lookupStatus(outcome), headers: { ...corsHeaders, "Content-Type": "application/json" } });
     }
 
     // Stage 1: raw input × all orgs (title) — fired immediately, before the AI plan
@@ -925,8 +927,9 @@ serve(withRequestLog(FN, async (req: Request, logger: RequestLogger): Promise<Re
       kipris: kiprisStats,
     });
 
+    const outcome = lookupOutcome(kiprisStats.calls, kiprisStats.failed + kiprisStats.upstreamErrors);
     const payload = {
-      success: true,
+      ...outcome,
       patents: topPatents,
       keyword: keyword.trim(),
       totalCount: relevant.length,
@@ -945,7 +948,7 @@ serve(withRequestLog(FN, async (req: Request, logger: RequestLogger): Promise<Re
     };
 
     // Cache only successful, non-empty responses
-    if (topPatents.length > 0) {
+    if (outcome.success && !outcome.partial && topPatents.length > 0) {
       SEARCH_CACHE.set(cacheKey, { at: Date.now(), payload });
       // Bound cache size to avoid memory growth
       if (SEARCH_CACHE.size > 200) {
@@ -955,6 +958,7 @@ serve(withRequestLog(FN, async (req: Request, logger: RequestLogger): Promise<Re
     }
 
     return new Response(JSON.stringify(payload), {
+      status: lookupStatus(outcome),
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
   } catch (error) {

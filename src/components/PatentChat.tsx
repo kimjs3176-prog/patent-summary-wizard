@@ -20,8 +20,9 @@ const TOOL_ICONS: Record<string, typeof FileSearch> = { search: FileSearch, tren
 const newId = () => (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`);
 
 function toolSummary(toolName: string, output: unknown): string {
-  const o = (output ?? {}) as { total?: number; cards?: unknown[]; field?: string; completeYear?: number; steps?: number };
+  const o = (output ?? {}) as { partial?: boolean; total?: number; cards?: unknown[]; field?: string; completeYear?: number; steps?: number };
   if (toolName === "search") {
+    if (o.partial) return "일부 조회에 실패했습니다. 확인된 특허 " + (o.total ?? 0) + "건";
     const shown = o.cards?.length ?? 0;
     return `${o.field ? `${o.field} 분야에서 ` : ""}특허 ${o.total ?? 0}건을 찾아 ${shown}건을 골랐습니다.`;
   }

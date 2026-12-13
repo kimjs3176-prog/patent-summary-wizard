@@ -1,3 +1,4 @@
+import { patentPage, lookupOutcome, usablePatentXml, lookupStatus, completeResponse } from "../_shared/lookupOutcome.ts";
 import { AI_GATEWAY_URL, aiModel } from "../_shared/aiConfig.ts";
 import {
   cleanKeywordTerm,
@@ -124,7 +125,7 @@ serve(
           patentNumber: typeof patentNumber === "string"
             ? patentNumber.replace(/\D/g, "")
             : "",
-          title: title.trim(),
+          title: title.trim(), abstract, classifications, sourceNumbers,
         });
         const cached = RECOMMENDATION_CACHE.get(cacheKey);
         if (cached) {
@@ -384,19 +385,14 @@ JSON만 출력:
               url.searchParams.set("utility", "true");
 
               kiprisStats.calls++;
-              const res = await fetchWithRetry(url.toString(), {}, {
-                timeoutMs: 8000,
-                retries: 1,
-              });
-              kiprisStats.statuses[res.status] =
-                (kiprisStats.statuses[res.status] ?? 0) + 1;
-              const text = await res.text();
-
-              if (!res.ok || text.includes("<successYN>N</successYN>")) {
+              const { status, text } = await patentPage([applicantFilter, "title", kw], () =>
+                fetchWithRetry(url.toString(), {}, { timeoutMs: 8000, retries: 1 }));
+              kiprisStats.statuses[status] = (kiprisStats.statuses[status] ?? 0) + 1;
+              if (status !== 200 || !usablePatentXml(text)) {
                 const errMatch = text.match(/<resultMsg>([^<]*)<\/resultMsg>/);
                 kiprisStats.upstreamErrors++;
                 logger.warn("kipris.search.error", {
-                  status: res.status,
+                  status,
                   resultMsg: errMatch?.[1] || "",
                   scoped: Boolean(applicantFilter),
                 });
@@ -535,10 +531,12 @@ JSON만 출력:
           }
           // Six at a time, like search-patents, to stay polite to KIPRIS. The client gives
           // up after 30 s, so later batches (anchors, family) are skipped past the budget.
+          let incomplete = false;
           const startedAt = Date.now();
           const RETRIEVAL_BUDGET_MS = 18000;
           for (let i = 0; i < tasks.length; i += 6) {
             if (i > 0 && Date.now() - startedAt > RETRIEVAL_BUDGET_MS) {
+              incomplete = true;
               kiprisStats.fallbacks.push(`budget:${i}/${tasks.length}`);
               break;
             }
@@ -559,10 +557,10 @@ JSON만 출력:
             );
             for (
               let i = 0;
-              i < orTasks.length &&
-              Date.now() - startedAt < RETRIEVAL_BUDGET_MS;
+              i < orTasks.length;
               i += 6
             ) {
+              if (Date.now() - startedAt >= RETRIEVAL_BUDGET_MS) { incomplete = true; break; }
               for (
                 const results of await Promise.all(
                   orTasks.slice(i, i + 6).map((fn) => fn()),
@@ -613,9 +611,10 @@ JSON만 출력:
             kipris: kiprisStats,
           });
 
+          const outcome = lookupOutcome(kiprisStats.calls, kiprisStats.failed + kiprisStats.upstreamErrors, incomplete);
           return new Response(
             JSON.stringify({
-              success: true,
+              ...outcome,
               patents: topPatents,
               searchQueries: searchQueries.map((q) => q.join(" + ")),
               corePhrases,
@@ -624,9 +623,9 @@ JSON만 출력:
               family,
               totalCount: uniquePatents.length,
             }),
-            { headers: { ...corsHeaders, "Content-Type": "application/json" } },
+            { status: lookupStatus(outcome), headers: { ...corsHeaders, "Content-Type": "application/json" } },
           );
-        }, (response) => response.ok)).clone();
+        }, completeResponse)).clone();
       } catch (error) {
         logger.error("request.error", { error });
         return new Response(

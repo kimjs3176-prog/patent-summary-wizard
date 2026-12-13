@@ -168,6 +168,8 @@ export async function downloadWebSummaryPdf(
 
   const safeNumber = patentNumber.replace(/[^0-9A-Za-z가-힣_-]/g, "_");
   const clone = element.cloneNode(true) as HTMLDivElement;
+  clone.querySelectorAll(".ais-web-only").forEach(node => node.remove());
+  clone.querySelectorAll(".ais-pending").forEach(node => { node.textContent = "확인 보류"; });
   clone.classList.add(PDF_CAPTURE_CLASS);
   const isDatasheet = !!clone.querySelector(".ds-sheet");
   if (isDatasheet) clone.classList.add("ais-ds-capture");

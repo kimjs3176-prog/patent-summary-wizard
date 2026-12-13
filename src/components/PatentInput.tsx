@@ -292,7 +292,10 @@ export function PatentInput({ onSubmit, isLoading, onKeywordSearch, placeholder,
       });
       const result = await response.json().catch(() => ({ success: false, error: "응답 형식이 올바르지 않습니다." }));
       if (result.success && result.patents) {
-        if (result.patents.length === 0) {
+        if (result.partial) {
+          toast.warning("일부 기관만 조회했습니다. 전체 결과를 확인하려면 다시 시도해 주세요.");
+          if (result.patents.length) onKeywordSearch?.(result.patents, keyword);
+        } else if (result.patents.length === 0) {
           toast.info("검색 결과가 없습니다. 다른 키워드로 검색해보세요.");
         } else {
           toast.success(`'${keyword}' 관련 특허 ${result.patents.length}건을 찾았습니다.`);

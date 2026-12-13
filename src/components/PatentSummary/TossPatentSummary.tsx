@@ -1,3 +1,4 @@
+import { sourceAvailability } from "@/lib/assessmentEvidence";
 import { useEffect, useRef, useState, useMemo } from "react";
 import { Share2, Sparkles } from "lucide-react";
 import { toast } from "sonner";
@@ -80,6 +81,8 @@ function TossPatentSummaryInner({
     const controller = new AbortController();
     const run = async () => {
       setScoreLoading(true);
+      setScore(null);
+      setDetails(null);
       try {
         const res = await safeFetch(
           `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/analyze-commercialization`,
@@ -124,9 +127,9 @@ function TossPatentSummaryInner({
     if (!patentNumber || score == null || !details) return;
     const stored = favorites.find((f) => f.patentNumber === patentNumber);
     if (stored && (stored.commercializationScore == null || !stored.commercializationDetails)) {
-      updateFavorite(patentNumber, { commercializationScore: score, commercializationDetails: details });
+      updateFavorite(patentNumber, { commercializationScore: score, commercializationDetails: details, sources: sourceAvailability(patentData) });
     }
-  }, [favorites, patentNumber, score, details, updateFavorite]);
+  }, [favorites, patentNumber, score, details, updateFavorite, patentData]);
 
   const registrationNumberForLookup =
     patentData?.registrationNumber || (patentData && patentData.searchType !== 'application' ? patentNumber : undefined);
@@ -138,6 +141,17 @@ function TossPatentSummaryInner({
   const pendingSections = useSummaryPending();
   const allReady =
     !isStreaming && !!content && !scoreLoading && !ownerLoading && pendingSections === 0;
+
+  const [offerPartial, setOfferPartial] = useState(false);
+  const [allowPartial, setAllowPartial] = useState(false);
+  const waitingForExtras = !isStreaming && !!content && !allReady;
+  useEffect(() => {
+    setOfferPartial(false);
+    setAllowPartial(false);
+    if (!waitingForExtras) return;
+    const timer = setTimeout(() => setOfferPartial(true), 30000);
+    return () => clearTimeout(timer);
+  }, [waitingForExtras]);
 
   const trl = details?.trl ?? null;
   const trlStage = trl == null ? "-" : trl <= 3 ? "기초연구" : trl <= 6 ? "개발/실증" : "상용화";
@@ -255,7 +269,14 @@ function TossPatentSummaryInner({
   return (
     <div className="text-[#191F28]" style={{ fontFamily: "'Pretendard','Inter',sans-serif" }}>
       {/* 액션바: 토스 스타일 미니멀, 기능은 모두 유지 */}
-          <ActionBar isStreaming={isStreaming} content={content} patentData={patentData} handlePrint={handlePrint} onRegenerate={onRegenerate} setShareOpen={setShareOpen} favoritesEnabled={favoritesEnabled} toggleFavorite={toggleFavorite} patentNumber={patentNumber} score={score} details={details} patentIsFavorite={patentIsFavorite} featureFlags={featureFlags} printRef={printRef} allReady={allReady} />
+          <ActionBar isStreaming={isStreaming} content={content} patentData={patentData} handlePrint={handlePrint} onRegenerate={onRegenerate} setShareOpen={setShareOpen} favoritesEnabled={favoritesEnabled} toggleFavorite={toggleFavorite} patentNumber={patentNumber} score={score} details={details} patentIsFavorite={patentIsFavorite} featureFlags={featureFlags} printRef={printRef} allReady={allReady || (waitingForExtras && allowPartial)} />
+
+      {offerPartial && waitingForExtras && (
+        <label className="mb-3 flex items-center gap-2 text-sm print:hidden">
+          <input type="checkbox" checked={allowPartial} onChange={e => setAllowPartial(e.target.checked)} />
+          미완료 항목을 ‘확인 보류’로 표시하고 부분 출력
+        </label>
+      )}
 
       <div ref={(node) => { aiBodyRef.current = node; printRef.current = node; }} data-toss-summary data-toss-surface className="bp-doc precision-report border border-border overflow-hidden max-w-[864px] mx-auto">
         <div className="px-5 sm:px-7 pb-12">
@@ -268,7 +289,7 @@ function TossPatentSummaryInner({
             figureItems={figureItems} setLightboxIndex={setLightboxIndex}
             sections={sections} isStreaming={!!isStreaming} annotate={annotate}
             onRelatedPatentClick={onRelatedPatentClick}
-            generatedAt={summaryMeta?.generatedAt}
+            meta={summaryMeta} generatedAt={summaryMeta?.generatedAt}
             unverifiedApplications={summaryMeta?.unverifiedApplications}
           />
 
@@ -332,7 +353,7 @@ function TossPatentSummaryInner({
 }
 export function TossPatentSummary(props: TossPatentSummaryProps & { onKeywordClick?: (keyword: string) => void; onRegenerate?: () => void }) {
   return (
-    <SummaryReadyProvider>
+    <SummaryReadyProvider key={props.patentNumber}>
       <TossPatentSummaryInner {...props} />
     </SummaryReadyProvider>
   );
