@@ -1734,3 +1734,15 @@ video:focus, video:focus-within { outline: 2px solid hsl(var(--ring)); outline-o
 :is(.ais-print-target, .ais-ds-capture) .ds-free .ds-pf > span:last-child { display: none !important; }
 .ds-compact-note { margin: .4em 0 0; font-size: .86em; line-height: 1.45; color: var(--ds-sub); }
 :is(.ais-print-target, .ais-ds-capture) :is(.ds-text p, .ds-title, .ds-verdict p) { overflow-wrap: anywhere; }
+
+/* html2canvas는 1px 기준 이미지를 글자 옆에 놓고 글자 기준선을 잰다. Tailwind가 img를 block으로 바꾸면
+   그 이미지가 다음 줄로 내려가 PDF의 모든 글자가 아래로 밀려 그려지므로(강조 줄·알약·칸과 어긋남), 기준 이미지만 줄 안에 둔다. */
+img[src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"] { display: inline !important; }
+/* PDF 캡처본의 강조: 줄 조각마다 놓는 띠(drawCaptureHighlights). 원래 배경은 끈다. */
+.ais-pdf-capture strong.pdf-marked { background: none !important; }
+.ais-pdf-capture .pdf-mark-band { position: absolute; z-index: -1; display: block; background: hsl(var(--primary) / 0.2); pointer-events: none; }
+/* 용어 풀이 밑줄은 눌러 볼 수 없는 PDF에서는 그리지 않는다 (html2canvas가 일부 글자에만 그린다). */
+.ais-pdf-capture .cursor-help { text-decoration: none !important; }
+/* 종합 의견 제목: 점과 제목을 한 줄에 왼쪽 정렬로 둔다. */
+.ais-ds-capture .ds-verdict h2 { display: block !important; text-align: left !important; line-height: 1.5 !important; }
+.ais-ds-capture .ds-verdict h2::before { display: inline-block; margin-right: .45em; vertical-align: .08em; }

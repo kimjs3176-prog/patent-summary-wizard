@@ -121,6 +121,12 @@ function normalizeCenteredBoxes(root: HTMLElement) {
     if (children.length !== 1) return;
     // Only single-line labels — multi-line content must keep its normal flow.
     if ((el.textContent ?? "").trim().length > 24) return;
+    // A ::before/::after marker makes it a row (dot + title), not a lone label.
+    const hasMarker = ["::before", "::after"].some((pseudo) => {
+      const content = window.getComputedStyle(el, pseudo).content;
+      return content !== "none" && content !== "normal";
+    });
+    if (hasMarker) return;
     el.classList.add("pdf-box-center");
   });
 
@@ -144,6 +150,39 @@ function normalizeCenteredBoxes(root: HTMLElement) {
     }
     node = walker.nextNode() as Text | null;
   }
+}
+
+/**
+ * html2canvas는 줄이 바뀌는 inline 요소의 배경을 한 덩어리 상자로 칠해, 두 줄에 걸친 강조가 둘째 줄 전체를 덮는다.
+ * 캡처본에서만 강조 배경을 끄고, 실제 줄 조각마다 같은 높이의 띠를 글자 뒤에 따로 놓는다.
+ * 배치가 끝난 뒤(fitDatasheet 다음)에 불러야 위치가 맞는다.
+ */
+export function drawCaptureHighlights(root: HTMLElement) {
+  root.querySelectorAll<HTMLElement>("strong").forEach((mark) => {
+    const cs = window.getComputedStyle(mark);
+    if (!cs.backgroundImage.includes("gradient")) return;
+    let host = mark.parentElement;
+    while (host && window.getComputedStyle(host).display.startsWith("inline")) host = host.parentElement;
+    if (!host) return;
+    const rects = Array.from(mark.getClientRects()).filter((r) => r.width > 1 && r.height > 1);
+    if (!rects.length) return;
+    const hostStyle = window.getComputedStyle(host);
+    if (hostStyle.position === "static") host.style.position = "relative";
+    if (hostStyle.zIndex === "auto") host.style.zIndex = "0"; // 띠가 상자 배경 위·글자 아래에 오도록 쌓임 맥락을 만든다
+    const origin = host.getBoundingClientRect();
+    const left = origin.left + host.clientLeft;
+    const top = origin.top + host.clientTop;
+    rects.forEach((r) => {
+      const band = document.createElement("span");
+      band.className = "pdf-mark-band";
+      band.style.left = `${r.left - left}px`;
+      band.style.top = `${r.top - top + r.height * 0.58}px`;
+      band.style.width = `${r.width}px`;
+      band.style.height = `${r.height * 0.42}px`;
+      host!.appendChild(band);
+    });
+    mark.classList.add("pdf-marked");
+  });
 }
 
 const waitForImages = async (element: HTMLElement) => {
@@ -192,6 +231,7 @@ export async function downloadWebSummaryPdf(
     if (isDatasheet) {
       clone.querySelectorAll<HTMLElement>(".ds-sheet").forEach(normalizeCenteredBoxes);
       fitDatasheet(clone);
+      drawCaptureHighlights(clone);
       if (!clone.querySelector(".ds-sheet.ds-free")) {
         await saveDatasheetPdf(clone, html2canvas, jsPDF, patentNumber, safeNumber);
         return true;
@@ -199,6 +239,7 @@ export async function downloadWebSummaryPdf(
     }
 
     normalizeCenteredBoxes(clone);
+    if (!isDatasheet) drawCaptureHighlights(clone);
     await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 
     const textItems = collectTextItems(clone);
