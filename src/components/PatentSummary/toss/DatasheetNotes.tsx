@@ -14,8 +14,8 @@ type PatentData = BasePatentSummaryProps["patentData"];
  * 요약서 머리(1열): 분석 꼬리표·상태 → 특허 명칭 → 특허 기본정보 → 관련 키워드.
  * 기본정보는 머리에만 둔다(본문에 같은 정보를 다시 두지 않는다).
  */
-export function ReportHead({ patentData, title, govt, owner, keywords, onKeywordClick }: {
-  patentData: PatentData; title: string; govt: GovtPatentData | null; owner: string | null; keywords: KwItem[]; onKeywordClick?: (k: string) => void;
+export function ReportHead({ patentData, title, govt, owner, ownerLoading, keywords, onKeywordClick }: {
+  patentData: PatentData; title: string; govt: GovtPatentData | null; owner: string | null; ownerLoading: boolean; keywords: KwItem[]; onKeywordClick?: (k: string) => void;
 }) {
   const inv = patentData?.inventors ?? [];
   const assignee = patentData?.assignee;
@@ -26,7 +26,7 @@ export function ReportHead({ patentData, title, govt, owner, keywords, onKeyword
     [patentData.registrationDate ? "등록일" : "공개일", patentData.registrationDate || patentData.publicationDate],
     ["발명기관", assignee],
     // 권리가 넘어간 특허만 지금 권리자를 따로 적는다
-    ["현 권리자", owner && owner !== assignee ? owner : undefined],
+    ["현 권리자", ownerLoading ? "확인 보류" : owner && owner !== assignee ? owner : undefined],
     ["관리기관", govt?.institution],
     ["발명자", inv.length ? (inv.length >= 5 ? `${inv.slice(0, 4).join(", ")} 외 ${inv.length - 4}명` : inv.join(", ")) : undefined],
     ["특허분류", (patentData.classifications ?? []).flatMap((c) => c.split("|")).map((c) => c.trim()).filter(Boolean).slice(0, 4).join(", ") || undefined],

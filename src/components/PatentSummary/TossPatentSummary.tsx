@@ -276,7 +276,7 @@ function TossPatentSummaryInner({
           {/* 데이터시트형 요약서(C안): 화면은 여백 주석 + 본문, 인쇄·PDF는 A4 두 쪽 */}
           <DatasheetReport
             patentData={patentData} patentNumber={patentNumber} title={title} govtPatent={govtPatent}
-            owner={ownerChanged && finalOwner ? finalOwner : null} keywords={keywords} onKeywordClick={onKeywordClick}
+            owner={ownerChanged && finalOwner ? finalOwner : null} ownerLoading={ownerLoading} keywords={keywords} onKeywordClick={onKeywordClick}
             score={score} scoreSummary={scoreSummary} scoreLoading={scoreLoading} details={details}
             trl={trl} trlName={trlName} trlStage={trlStage}
             figureItems={figureItems} setLightboxIndex={setLightboxIndex}

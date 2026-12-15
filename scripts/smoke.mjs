@@ -343,12 +343,19 @@ for (const width of WIDTHS) {
   const fx = JSON.parse(fs.readFileSync(new URL("./fixtures/summary-10-2080834.json", import.meta.url), "utf8"));
   const pageCount = (buf) => (buf.toString("latin1").match(/\/Type\s*\/Page[^s]/g) || []).length;
   const p = await page(1280);
-  let releaseRelated;
+  let releaseRelated, releaseOwner;
   const holdRelated = new Promise(resolve => { releaseRelated = resolve; });
+  const holdOwner = new Promise(resolve => { releaseOwner = resolve; });
   // 바깥 요청은 막은 채, 요약서에 필요한 함수 응답만 저장본으로 돌려준다 (나중에 등록한 route가 먼저 잡는다)
   await p.context().route(/\/functions\/v1\/([a-z-]+)/, (r) => {
     const name = r.request().url().match(/\/functions\/v1\/([a-z-]+)/)[1];
     if (name === "proxy-image") return r.fulfill({ status: 200, contentType: "image/png", body: Buffer.from(fx.figurePng, "base64") });
+    if (name === "patent-register") {
+      const f = fx.functions[name];
+      const body = JSON.parse(f.body);
+      body.data.owners = [{ name: "확인된 테스트 권리자", isFinal: true }];
+      return holdOwner.then(() => r.fulfill({ status: f.status, contentType: f.contentType, body: JSON.stringify(body) }));
+    }
     if (name === "recommend-similar-patents") {
       const f = fx.functions[name];
       return holdRelated.then(() => r.fulfill({ status: f.status, contentType: f.contentType, body: f.body }));
@@ -370,7 +377,24 @@ for (const width of WIDTHS) {
     if (!(await p.locator("button:has-text('인쇄')").first().isEnabled())) {
       fail(where, "본문 완료 후 즉시 부분 출력을 선택할 수 없음");
     }
+    await p.locator("#sec-basic").getByText("확인 보류", { exact: true }).waitFor();
+    await p.evaluate(() => {
+      const observer = new MutationObserver(() => {
+        const pending = document.querySelector(".ais-pdf-capture #sec-basic")?.textContent || "";
+        if (pending.includes("현 권리자확인 보류")) {
+          window.__partialOwnerMarked = true;
+          observer.disconnect();
+        }
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+    });
+    const [partialFile] = await Promise.all([p.waitForEvent("download", { timeout: 60000 }), p.locator("button:has-text('PDF 다운로드')").first().click()]);
+    if (!(await p.evaluate(() => window.__partialOwnerMarked)) || pageCount(fs.readFileSync(await partialFile.path())) !== 2) {
+      fail(where, "부분 PDF에 현 권리자 확인 보류가 표시되지 않거나 2쪽이 아님");
+    }
     await partial.uncheck();
+    releaseOwner();
+    await p.locator("#sec-basic").getByText("확인된 테스트 권리자", { exact: true }).waitFor();
     releaseRelated();
     await p.locator("#sec-related .ais-pending").waitFor({ state: "detached" });
     await p.locator("details.ais-web-only summary").first().click();
