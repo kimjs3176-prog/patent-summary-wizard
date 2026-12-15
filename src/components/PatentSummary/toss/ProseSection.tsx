@@ -79,7 +79,7 @@ export function ProseSection({ sec, idx, settled, annotate, media }: { sec: MdSe
     <>
       {lead && <p className="ds-lead">{renderInline(lead, `l${idx}`, annotate)}</p>}
       {body.map((p, i) => (
-        <p key={i}>{renderInline(p, `p${idx}-${i}`, annotate)}</p>
+        <p key={i} data-ds-print-extra={lead ? "prose" : undefined}>{renderInline(p, `p${idx}-${i}`, annotate)}</p>
       ))}
     </>
   );

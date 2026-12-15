@@ -365,16 +365,43 @@ for (const width of WIDTHS) {
     if (await p.locator("button:has-text('인쇄')").first().isEnabled() || await p.locator("button:has-text('PDF 다운로드')").count()) {
       fail(where, "유사특허 대기 중 출력 가능");
     }
+    const partial = p.getByLabel("미완료 항목을 ‘확인 보류’로 표시하고 부분 출력");
+    await partial.check();
+    if (!(await p.locator("button:has-text('인쇄')").first().isEnabled())) {
+      fail(where, "본문 완료 후 즉시 부분 출력을 선택할 수 없음");
+    }
+    await partial.uncheck();
     releaseRelated();
     await p.locator("#sec-related .ais-pending").waitFor({ state: "detached" });
     await p.locator("details.ais-web-only summary").first().click();
     await p.waitForFunction(() => document.querySelectorAll(".ds-sheet").length === 2 && document.querySelectorAll(".ds-text").length >= 5 && !document.querySelector(".ds .animate-spin"), null, { timeout: 30000 });
     await p.waitForTimeout(1500);
+    // More complete prose than fits on either A4 sheet. Real section and figure layout still render.
+    await p.evaluate(() => {
+      document.querySelectorAll(".ds-sheet .ds-text").forEach(section => {
+        for (let i = 0; i < 5; i++) {
+          const detail = document.createElement("p");
+          detail.dataset.dsPrintExtra = "prose";
+          detail.dataset.smokeLong = "1";
+          detail.textContent = "분량이 긴 요약에서도 글자 크기를 바꾸지 않고 핵심 내용과 원문 근거를 보존하는지 확인합니다. ".repeat(8);
+          (section.querySelector(".ds-split-text") || section).append(detail);
+        }
+      });
+    });
     await p.locator("button:has-text('인쇄')").first().click();
     await p.waitForFunction(() => window.__printed > 0, null, { timeout: 15000 });
-    const st = await p.evaluate(() => ({ printing: document.body.classList.contains("ais-printing"), free: document.querySelectorAll(".ds-free").length, scale: [...document.querySelectorAll(".ds-sheet")].map((s) => s.style.getPropertyValue("--ds-scale") || "1") }));
+    const st = await p.evaluate(() => ({
+      printing: document.body.classList.contains("ais-printing"),
+      free: document.querySelectorAll(".ds-free").length,
+      typeSizes: [...document.querySelectorAll(".ds-sheet")].map(s => getComputedStyle(s).fontSize),
+      notes: document.querySelectorAll(".ds-compact-note").length,
+      overflow: [...document.querySelectorAll(".ds-body")].some(b => b.scrollHeight > b.clientHeight + 1),
+      leads: [...document.querySelectorAll(".ds-lead")].filter(e => e.getClientRects().length > 0).length,
+    }));
     if (!st.printing) fail(where, "인쇄 버튼을 눌렀는데 요약서만 남기는 인쇄 상태가 아님");
-    if (st.free) fail(where, `글자를 78%까지 줄여도 한 쪽에 안 들어가는 면이 ${st.free}개`);
+    if (st.free || st.overflow || st.notes !== 2 || st.leads < 5 || new Set(st.typeSizes).size !== 1) {
+      fail(where, `핵심 인쇄에서 넘침·누락·글자 크기 확인 실패: ${JSON.stringify(st)}`);
+    }
     const foot = await p.evaluate(() => document.querySelectorAll(".ds-pf")[1]?.textContent || "");
     if (!/AI 분석 참고자료 · 생성 20\d\d\.\d\d\.\d\d/.test(foot)) fail(where, `2쪽 바닥글에 참고자료·생성일이 없음: ${foot}`);
     await p.emulateMedia({ media: "print" });
@@ -382,10 +409,13 @@ for (const width of WIDTHS) {
     await p.emulateMedia({ media: "screen" });
     await p.evaluate(() => window.dispatchEvent(new Event("afterprint")));
     if (printed !== 2) fail(where, `인쇄가 ${printed}쪽 (2쪽이어야 함)`);
+    if (await p.locator(".ds-print-omitted, .ds-compact-note").count()) fail(where, "인쇄 후 웹 상세 내용이 복원되지 않음");
+    await p.setViewportSize({ width: 390, height: 844 });
     const [dl] = await Promise.all([p.waitForEvent("download", { timeout: 60000 }), p.locator("button:has-text('PDF 다운로드')").first().click()]);
     const downloaded = pageCount(fs.readFileSync(await dl.path()));
     if (downloaded !== 2) fail(where, `PDF 다운로드가 ${downloaded}쪽 (2쪽이어야 함)`);
-    console.log(`  인쇄 ${printed}쪽 · PDF 다운로드 ${downloaded}쪽 · 글자 배율 ${st.scale.join(", ")}`);
+    console.log(`  인쇄 ${printed}쪽 · 모바일 PDF 다운로드 ${downloaded}쪽 · 글자 크기 ${st.typeSizes.join(", ")}`);
+    await p.evaluate(() => document.querySelectorAll("[data-smoke-long]").forEach(node => node.remove()));
     // 용어 풀이(점선 밑줄)는 키보드로도 연다: 포커스 → Enter 로 열고 Esc 로 닫는다 (휴대폰 탭은 vitest 가 본다)
     const term = p.locator(".ds .cursor-help").first();
     await term.focus();

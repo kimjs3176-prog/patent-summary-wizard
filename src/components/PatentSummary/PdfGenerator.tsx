@@ -190,6 +190,7 @@ export async function downloadWebSummaryPdf(
     });
 
     if (isDatasheet) {
+      clone.querySelectorAll<HTMLElement>(".ds-sheet").forEach(normalizeCenteredBoxes);
       fitDatasheet(clone);
       if (!clone.querySelector(".ds-sheet.ds-free")) {
         await saveDatasheetPdf(clone, html2canvas, jsPDF, patentNumber, safeNumber);
@@ -357,7 +358,6 @@ async function saveDatasheetPdf(
   const sheets = Array.from(clone.querySelectorAll<HTMLElement>(".ds-sheet"));
   for (let i = 0; i < sheets.length; i++) {
     const sheet = sheets[i];
-    normalizeCenteredBoxes(sheet);
     const textItems = collectTextItems(sheet);
     const cssWidth = sheet.offsetWidth || 1;
     const canvas = await html2canvas(sheet, { scale: 2, useCORS: true, allowTaint: false, backgroundColor: "#ffffff", logging: false, imageTimeout: 8000 });

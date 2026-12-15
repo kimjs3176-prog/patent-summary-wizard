@@ -142,16 +142,9 @@ function TossPatentSummaryInner({
   const allReady =
     !isStreaming && !!content && !scoreLoading && !ownerLoading && pendingSections === 0;
 
-  const [offerPartial, setOfferPartial] = useState(false);
   const [allowPartial, setAllowPartial] = useState(false);
   const waitingForExtras = !isStreaming && !!content && !allReady;
-  useEffect(() => {
-    setOfferPartial(false);
-    setAllowPartial(false);
-    if (!waitingForExtras) return;
-    const timer = setTimeout(() => setOfferPartial(true), 30000);
-    return () => clearTimeout(timer);
-  }, [waitingForExtras]);
+  useEffect(() => setAllowPartial(false), [waitingForExtras, patentNumber]);
 
   const trl = details?.trl ?? null;
   const trlStage = trl == null ? "-" : trl <= 3 ? "기초연구" : trl <= 6 ? "개발/실증" : "상용화";
@@ -271,7 +264,7 @@ function TossPatentSummaryInner({
       {/* 액션바: 토스 스타일 미니멀, 기능은 모두 유지 */}
           <ActionBar isStreaming={isStreaming} content={content} patentData={patentData} handlePrint={handlePrint} onRegenerate={onRegenerate} setShareOpen={setShareOpen} favoritesEnabled={favoritesEnabled} toggleFavorite={toggleFavorite} patentNumber={patentNumber} score={score} details={details} patentIsFavorite={patentIsFavorite} featureFlags={featureFlags} printRef={printRef} allReady={allReady || (waitingForExtras && allowPartial)} />
 
-      {offerPartial && waitingForExtras && (
+      {waitingForExtras && (
         <label className="mb-3 flex items-center gap-2 text-sm print:hidden">
           <input type="checkbox" checked={allowPartial} onChange={e => setAllowPartial(e.target.checked)} />
           미완료 항목을 ‘확인 보류’로 표시하고 부분 출력

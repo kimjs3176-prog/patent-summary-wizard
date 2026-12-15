@@ -405,7 +405,6 @@ serve(async (req) => {
     }
 
     // promptVersion: bump when system prompt structure (section names, instructions) changes
-    const caseContext = await loadAnalysisCases(trimmedPatent, pd as PatentData);
     // v20: 시장 수치 신뢰 수준(공식·승인 표준값만 출처, 검증 전 값은 (AI 추정치)) + 기준연도를 올해(한국 시간)로 계산
     // v21: 원문 근거 규칙(원문에 없는 효과 수치·시험·실증 서술 금지, 직접 시장 우선, 예시 수치 제거) + 서버 원문으로 프롬프트 구성
     // v22: 비전문가도 읽기 쉬운 서술(쉬운 말·짧은 문장·용어 풀이·분류 코드 대신 분야명) — 원문의 사실·수치·성분은 그대로
@@ -433,7 +432,20 @@ serve(async (req) => {
         console.log(`[CACHE HIT] ${trimmedPatent}`);
         const evidence = readApplicationEvidence(cached.summary_content, pd);
         const content = await unifyMarketFigures(stripUnsupportedEffectFigures(stripDurationFromCommercialization(evidence.content), pd));
-        await recordAnalysisCase(caseContext, trimmedPatent, "summary", content, undefined, true);
+        // Cached output does not use other cases as input. Keep its audit off the response path.
+        const audit = loadAnalysisCases(trimmedPatent, pd as PatentData)
+          .then((context) => recordAnalysisCase(context, trimmedPatent, "summary", content, undefined, true))
+          .catch(() => console.warn("[ANALYSIS CASES] cached summary audit unavailable"));
+        const runtime = (globalThis as typeof globalThis & {
+          EdgeRuntime?: { waitUntil(task: Promise<unknown>): void };
+        }).EdgeRuntime;
+        try {
+          if (runtime) runtime.waitUntil(audit);
+          else await audit;
+        } catch {
+          // Local hosts may provide a stub that cannot keep background tasks alive.
+          await audit;
+        }
         const encoder = new TextEncoder();
         const stream = new ReadableStream({
           start(controller) {
@@ -511,7 +523,10 @@ serve(async (req) => {
     }
 
     const lengthInstruction = buildSectionBalanceInstruction(sectionLengthSettings);
-    const sectionLengthInstruction = await loadMarketRefInstruction();
+    const [caseContext, sectionLengthInstruction] = await Promise.all([
+      loadAnalysisCases(trimmedPatent, pd as PatentData),
+      loadMarketRefInstruction(),
+    ]);
     const marketYear = currentSeoulYear();
 
     const systemPrompt = `한국 특허 기술 분석 전문가. 제공된 특허 데이터만으로 5개 섹션 보고서를 작성한다.
