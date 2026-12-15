@@ -52,7 +52,43 @@ export function findShortSections(content: string, min = SECTION_MIN_CHARS) {
   return SUMMARY_SECTIONS.filter((t) => (lens[t] ?? 0) < min).map((t) => ({ title: t, chars: lens[t] ?? 0 }));
 }
 
+/** Top-up asks only for the short sections, so the wait is a fraction of a full rewrite. */
 export function buildExpansionInstruction(short: { title: string; chars: number }[], min = SECTION_MIN_CHARS) {
   return `위 요약서에서 다음 섹션이 최저 분량(${min}자)에 못 미칩니다: ${short.map((s) => `${s.title}(${s.chars}자)`).join(", ")}.
-같은 형식(## 제목, 다섯 섹션 순서, 볼드 규칙)으로 요약서 전체를 다시 출력하세요. 부족한 섹션은 ${min + 80}자 안팎이 되도록 원문에 있는 성분·조건·원리·지표를 쉬운 말로 풀고 적용 현장·수요처·과제를 구체적으로 연결해 보완합니다. 나머지 섹션과 모든 수치·출처·(AI 추정치) 표기는 그대로 유지하고, 원문에 없는 수치·효과·시험 결과는 추가하지 마세요. 설명 없이 요약서만 출력하세요.`;
+이 섹션만 "## 제목" 줄과 본문으로 다시 출력하세요. 다른 섹션은 출력하지 않습니다. 같은 문체·볼드 규칙으로 ${min + 80}자 안팎이 되도록 원문에 있는 성분·조건·원리·지표를 쉬운 말로 풀고 적용 현장·수요처·과제를 구체적으로 연결해 보완합니다. 기존 섹션의 수치·출처·(AI 추정치) 표기는 그대로 유지하고, 원문에 없는 수치·효과·시험 결과는 추가하지 마세요. 설명 없이 해당 섹션만 출력하세요.`;
+}
+
+const SECTION_TOP_UP_MAX_CHARS = 900;
+
+function splitSections(content: string) {
+  const norm = (t: string) => t.replace(/\s+/g, "");
+  return content.split(/^(?=#{2,3}\s)/m).map((part) => {
+    const nl = part.indexOf("\n");
+    const head = nl < 0 ? part : part.slice(0, nl);
+    const body = nl < 0 ? "" : part.slice(nl + 1);
+    const title = /^#{2,3}\s/.test(head)
+      ? SUMMARY_SECTIONS.find((t) => norm(head.replace(/^#+/, "")).startsWith(norm(t)))
+      : undefined;
+    return { part, head, body, title };
+  });
+}
+
+/**
+ * Replace only the requested sections with the model's longer rewrite. A reply that is shorter,
+ * runaway-long or about another section is ignored, so a top-up can never make a summary worse.
+ */
+export function mergeToppedUpSections(content: string, reply: string, targets: readonly string[]) {
+  const rewritten = new Map<string, string>();
+  for (const s of splitSections(reply)) {
+    if (s.title && targets.includes(s.title) && !rewritten.has(s.title)) rewritten.set(s.title, s.body.trim());
+  }
+  if (!rewritten.size) return content;
+  return splitSections(content).map((s) => {
+    const next = s.title ? rewritten.get(s.title) : undefined;
+    if (!next) return s.part;
+    const len = bodyLength(next);
+    if (len <= bodyLength(s.body) || len > SECTION_TOP_UP_MAX_CHARS) return s.part;
+    const tail = s.body.match(/\s*$/)?.[0] ?? "";
+    return `${s.head}\n${next}${tail || "\n"}`;
+  }).join("");
 }

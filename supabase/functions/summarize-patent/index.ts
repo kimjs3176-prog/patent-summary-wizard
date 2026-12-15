@@ -7,7 +7,7 @@ import { supabaseAdmin } from "../_shared/supabaseAdmin.ts";
 import { loadServerPatentData } from "../_shared/patentSource.ts";
 import { claimToRef, currentSeoulYear, extractGlobalClaims, extractMarketClaims, formatKrwEok, formatUsdEok, hasRequiredMarketFigures, isTrustedRef, isUsableRef, pickTrustedRef, reconcileMarketSection, refStatus, type MarketClaim, type MarketRef } from "./marketConsistency.ts";
 import { fetchKosisRef, findSeries } from "./kosis.ts";
-import { buildExpansionInstruction, buildSectionBalanceInstruction, findShortSections } from "./sectionBalance.ts";
+import { buildExpansionInstruction, buildSectionBalanceInstruction, findShortSections, mergeToppedUpSections } from "./sectionBalance.ts";
 import { stripUnsupportedEffectFigures } from "./summaryGrounding.ts";
 import { APPLICATION_GROUNDING_INSTRUCTION, cacheApplicationEvidence, groundApplications, readApplicationEvidence } from "./applicationGrounding.ts";
 import { BOLD_RULES, countBoldBySection, tidyBold } from "./boldPolicy.ts";
@@ -143,8 +143,10 @@ async function resolveMarketRefs(section: string, targetYear: number): Promise<M
   const domestic = extractMarketClaims(section, targetYear);
   const global = extractGlobalClaims(section, targetYear);
   if (!domestic.length && !global.length) return [];
-  const refs = await loadRefs([...domestic, ...global].map((c) => c.key));
-  const trusted = await loadTrustedRefs().catch((e) => { console.error("[MARKET-REF] trusted load", e); return [] as MarketRef[]; });
+  const [refs, trusted] = await Promise.all([
+    loadRefs([...domestic, ...global].map((c) => c.key)),
+    loadTrustedRefs().catch((e) => { console.error("[MARKET-REF] trusted load", e); return [] as MarketRef[]; }),
+  ]);
   for (const claim of domestic) {
     let ref: MarketRef | undefined = await refreshKosisRef(claim, refs.get(claim.key));
     // KOSIS 갱신이 실패했거나 같은 키에 검증 전 값만 있어도, 같은 시장의 공식·승인값이 있으면 그 값을 쓴다
@@ -349,6 +351,20 @@ serve(async (req) => {
     // 원문은 서버 캐시(patent_data_cache)에서만 읽는다. 요청 본문의 patentData는 모든 사용자가 보는
     // 공유 캐시를 오염시킬 수 있으므로 무시한다(클라이언트 호환을 위해 필드 자체는 받아들인다).
     if (patentData) console.log(`[summary] client patentData ignored for ${trimmedPatent}; using server source`);
+    const requestStartedAt = Date.now();
+    // 설정은 원문 조회와 동시에 읽는다(둘은 서로 의존하지 않는다).
+    const settingsPromise = (async () => {
+      try {
+        const { data } = await getSupabaseClient()
+          .from("site_settings")
+          .select("key, value")
+          .in("key", ["summary_ai_prompt_extra", "summary_max_tokens", "summary_section_lengths"]);
+        return data;
+      } catch (e) {
+        console.error("Failed to read custom settings:", e);
+        return null;
+      }
+    })();
     const pd = (await loadServerPatentData(req, trimmedPatent)) as PatentData | null;
 
     // 가드: 실제 특허 데이터가 없으면 AI가 가짜 요약을 만들어내므로 즉시 실패한다.
@@ -377,11 +393,7 @@ serve(async (req) => {
     const summaryModel = aiModel("main");
     let sectionLengthSettings: Record<string, number> = {};
     try {
-      const supabase = getSupabaseClient();
-      const { data: settings } = await supabase
-        .from("site_settings")
-        .select("key, value")
-        .in("key", ["summary_ai_prompt_extra", "summary_max_tokens", "summary_section_lengths"]);
+      const settings = await settingsPromise;
       if (settings) {
         for (const row of settings) {
           if (row.key === "summary_ai_prompt_extra" && row.value) customPromptExtra = row.value;
@@ -416,6 +428,9 @@ serve(async (req) => {
     const summaryAnalysisMode = `detailed_${Math.abs(signatureHash).toString(36)}`;
     const SUMMARY_CACHE_VERSION = "v10-nonstream";
 
+    // 참고 사례 조회는 캐시 확인과 동시에 시작한다(저장본·새 생성 양쪽에서 쓴다).
+    const casePromise = loadAnalysisCases(trimmedPatent, pd as PatentData);
+
     // Force regeneration only skips the cache read; the stored summary is replaced
     // after a complete new summary is generated, so public callers cannot wipe it.
     // Check cache first, scoped to settings that affect generated content.
@@ -433,7 +448,7 @@ serve(async (req) => {
         const evidence = readApplicationEvidence(cached.summary_content, pd);
         const content = await unifyMarketFigures(stripUnsupportedEffectFigures(stripDurationFromCommercialization(evidence.content), pd));
         // Cached output does not use other cases as input. Keep its audit off the response path.
-        const audit = loadAnalysisCases(trimmedPatent, pd as PatentData)
+        const audit = casePromise
           .then((context) => recordAnalysisCase(context, trimmedPatent, "summary", content, undefined, true))
           .catch(() => console.warn("[ANALYSIS CASES] cached summary audit unavailable"));
         const runtime = (globalThis as typeof globalThis & {
@@ -469,12 +484,8 @@ serve(async (req) => {
           headers: { ...corsHeaders, "Content-Type": "text/event-stream" },
         });
       } else if (cached) {
+        // 새 요약이 같은 키로 덮어쓰므로 따로 지우며 기다리지 않는다.
         console.log(`[CACHE STALE] ${trimmedPatent} version=${cached.cache_version} — regenerating`);
-        await supabase
-          .from("patent_ai_cache")
-          .delete()
-          .eq("patent_number", trimmedPatent)
-          .eq("analysis_mode", summaryAnalysisMode);
       }
     } catch (cacheErr) {
       console.error("Cache read error (continuing without cache):", cacheErr);
@@ -524,7 +535,7 @@ serve(async (req) => {
 
     const lengthInstruction = buildSectionBalanceInstruction(sectionLengthSettings);
     const [caseContext, sectionLengthInstruction] = await Promise.all([
-      loadAnalysisCases(trimmedPatent, pd as PatentData),
+      casePromise,
       loadMarketRefInstruction(),
     ]);
     const marketYear = currentSeoulYear();
@@ -617,10 +628,13 @@ ${APPLICATION_GROUNDING_INSTRUCTION}
         }, { onConflict: "patent_number,analysis_mode" });
         if (error) throw error;
         // Drop summaries saved under outdated settings only after the new one is stored.
-        await supabase.from("patent_ai_cache").delete()
+        // (정리는 화면 전송을 기다리게 하지 않는다.)
+        const cleanup = Promise.resolve(supabase.from("patent_ai_cache").delete()
           .eq("patent_number", trimmedPatent)
           .like("analysis_mode", "detailed_%")
-          .neq("analysis_mode", summaryAnalysisMode);
+          .neq("analysis_mode", summaryAnalysisMode)).then(() => undefined, () => undefined);
+        (globalThis as typeof globalThis & { EdgeRuntime?: { waitUntil(task: Promise<unknown>): void } })
+          .EdgeRuntime?.waitUntil(cleanup);
         console.log(`[CACHE SAVED] ${trimmedPatent} (${content.length} chars)`);
       } catch (saveErr) {
         console.error("Cache save error:", saveErr);
@@ -639,6 +653,7 @@ ${APPLICATION_GROUNDING_INSTRUCTION}
           try { controller.enqueue(encoder.encode(": keepalive\n\n")); } catch { /* stream may be closed */ }
         }, 3000);
         const streamStartedAt = Date.now();
+        let aiMs = 0, topUpMs = 0;
         const aiCtrl = new AbortController();
         const aiTimer = setTimeout(() => aiCtrl.abort(), 150000);
         try {
@@ -704,6 +719,7 @@ ${APPLICATION_GROUNDING_INSTRUCTION}
           }
 
           let fullContent = raw.trim();
+          aiMs = Date.now() - streamStartedAt;
           console.log(`[AI STREAM DONE] ${trimmedPatent} finish=${finishReason ?? "null"} chars=${fullContent.length}`);
 
           if (!fullContent || fullContent.length < 200) {
@@ -717,9 +733,11 @@ ${APPLICATION_GROUNDING_INSTRUCTION}
           const short = findShortSections(fullContent);
           if (short.length && Date.now() - streamStartedAt < 75000) {
             console.log(`[SECTION FLOOR] ${trimmedPatent} short=${JSON.stringify(short)} — topping up`);
+            const topUpStartedAt = Date.now();
             try {
+              // 부족한 섹션만 다시 받아 끼워 넣는다(전체를 다시 쓰게 하면 그만큼 더 기다린다).
               const retryCtrl = new AbortController();
-              const retryTimer = setTimeout(() => retryCtrl.abort(), 65000);
+              const retryTimer = setTimeout(() => retryCtrl.abort(), 40000);
               const r = await callAIChatCompletions({
                 model: summaryModel,
                 messages: [
@@ -728,22 +746,21 @@ ${APPLICATION_GROUNDING_INSTRUCTION}
                   { role: "assistant", content: fullContent },
                   { role: "user", content: buildExpansionInstruction(short) },
                 ],
-                max_tokens: maxTokens,
+                max_tokens: Math.min(maxTokens, 1500 + 900 * short.length),
                 reasoning_effort: "low",
               }, { signal: retryCtrl.signal }).finally(() => clearTimeout(retryTimer));
               if (r.ok) {
                 const j = await r.json();
-                const expanded = String(j?.choices?.[0]?.message?.content ?? "").trim();
-                const after = findShortSections(expanded);
-                const total = (c: string) => findShortSections(c, 1e9).reduce((n, x) => n + x.chars, 0);
-                if (after.length < short.length || (after.length === short.length && total(expanded) > total(fullContent))) {
-                  if (after.every((a) => a.chars > 0)) fullContent = expanded;
-                }
-                console.log(`[SECTION FLOOR] ${trimmedPatent} after=${JSON.stringify(after)}`);
+                const reply = String(j?.choices?.[0]?.message?.content ?? "").trim();
+                fullContent = mergeToppedUpSections(fullContent, reply, short.map((x) => x.title));
+                console.log(`[SECTION FLOOR] ${trimmedPatent} after=${JSON.stringify(findShortSections(fullContent))}`);
+              } else {
+                await r.body?.cancel();
               }
             } catch (e) {
               console.warn(`[SECTION FLOOR] ${trimmedPatent} top-up skipped`, e);
             }
+            topUpMs = Date.now() - topUpStartedAt;
           }
 
           // 기관명 정규화: 구 명칭(농업기술실용화재단 등)을 현행 명칭으로 교정
@@ -766,6 +783,7 @@ ${APPLICATION_GROUNDING_INSTRUCTION}
           // 전송 전에 저장해, 연결이 끊겨도 완성된 요약이 남고 종료 직후 호출되는 점수 분석이 서버 요약을 읽을 수 있게 한다.
           await saveCache(cacheApplicationEvidence(fullContent, grounded.applications, grounded.unverified));
           emitText(controller, fullContent);
+          console.log(`[TIMING] ${trimmedPatent} prep=${streamStartedAt - requestStartedAt}ms ai=${aiMs}ms topup=${topUpMs}ms post=${Date.now() - streamStartedAt - aiMs - topUpMs}ms`);
           controller.enqueue(encoder.encode(`data: ${JSON.stringify({ final_content: fullContent, meta: { marketFallback: usedMarketFallback, applications: grounded.applications, unverifiedApplications: grounded.unverified } })}\n\n`));
           controller.enqueue(encoder.encode("data: [DONE]\n\n"));
           controller.close();

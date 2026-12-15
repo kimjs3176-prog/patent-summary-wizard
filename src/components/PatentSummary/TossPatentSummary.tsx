@@ -56,6 +56,8 @@ function TossPatentSummaryInner({
   const [score, setScore] = useState<number | null>(null);
   const [details, setDetails] = useState<CommercializationDetails | null>(null);
   const [scoreLoading, setScoreLoading] = useState(false);
+  // 점수 분석이 한 번 끝났는가. 끝나기 전(본문 작성 중 포함)에는 '평가 보류'가 아니라 '분석 중'으로 보인다.
+  const [scoreSettled, setScoreSettled] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const [copied, setCopied] = useState(false);
 
@@ -81,6 +83,7 @@ function TossPatentSummaryInner({
     const controller = new AbortController();
     const run = async () => {
       setScoreLoading(true);
+      setScoreSettled(false);
       setScore(null);
       setDetails(null);
       try {
@@ -111,7 +114,7 @@ function TossPatentSummaryInner({
       } catch (e) {
         if (!cancelled) console.error("Commercialization analysis error:", e);
       } finally {
-        if (!cancelled) setScoreLoading(false);
+        if (!cancelled) { setScoreLoading(false); setScoreSettled(true); }
       }
     };
     run();
@@ -277,7 +280,7 @@ function TossPatentSummaryInner({
           <DatasheetReport
             patentData={patentData} patentNumber={patentNumber} title={title} govtPatent={govtPatent}
             owner={ownerChanged && finalOwner ? finalOwner : null} ownerLoading={ownerLoading} keywords={keywords} onKeywordClick={onKeywordClick}
-            score={score} scoreSummary={scoreSummary} scoreLoading={scoreLoading} details={details}
+            score={score} scoreSummary={scoreSummary} scoreLoading={scoreLoading || (score == null && (!!isStreaming || !scoreSettled))} details={details}
             trl={trl} trlName={trlName} trlStage={trlStage}
             figureItems={figureItems} setLightboxIndex={setLightboxIndex}
             sections={sections} isStreaming={!!isStreaming} annotate={annotate}

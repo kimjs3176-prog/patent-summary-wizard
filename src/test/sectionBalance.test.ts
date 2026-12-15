@@ -46,3 +46,23 @@ describe("summary section floor", () => {
     expect(findShortSections(doc(0).replace(/## 기술분야\n\n가+/, ""))[0].title).toBe("기술분야");
   });
 });
+
+import { mergeToppedUpSections } from "../../supabase/functions/summarize-patent/sectionBalance";
+
+describe("summary section top-up merge", () => {
+  const base = `## 기술분야\n\n${"가".repeat(270)}\n\n## 발명요약 및 특징\n\n${"나".repeat(500)}\n\n## 상용화전망\n\n${"다".repeat(500)}\n`;
+
+  it("부족한 섹션만 더 긴 본문으로 바꾸고 나머지는 그대로 둔다", () => {
+    const merged = mergeToppedUpSections(base, `## 기술분야\n\n${"라".repeat(450)}`, ["기술분야"]);
+    expect(findShortSections(merged).map((s) => s.title)).not.toContain("기술분야");
+    expect(merged).toContain("나".repeat(500));
+    expect(merged.endsWith(`## 상용화전망\n\n${"다".repeat(500)}\n`)).toBe(true);
+  });
+
+  it("더 짧거나 지나치게 길거나 요청하지 않은 섹션의 답은 버린다", () => {
+    expect(mergeToppedUpSections(base, `## 기술분야\n\n${"라".repeat(100)}`, ["기술분야"])).toBe(base);
+    expect(mergeToppedUpSections(base, `## 기술분야\n\n${"라".repeat(2000)}`, ["기술분야"])).toBe(base);
+    expect(mergeToppedUpSections(base, `## 상용화전망\n\n${"라".repeat(600)}`, ["기술분야"])).toBe(base);
+    expect(mergeToppedUpSections(base, "보완할 내용이 없습니다.", ["기술분야"])).toBe(base);
+  });
+});
