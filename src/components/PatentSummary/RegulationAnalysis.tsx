@@ -85,7 +85,7 @@ export function RegulationAnalysis({ patentNumber, patentData, isStreaming, vari
               {result.laws.map((law, i) => (
                 <li key={i}>
                   <b>{law.kind && law.kind !== "법령" ? `${law.kind} | ` : ""}{law.name}</b>
-                  {renderBold(law.reason)}
+                  <div data-ds-print-extra="regulation-detail">{renderBold(law.reason)}</div>
                   {law.link && <a href={law.link} target="_blank" rel="noreferrer noopener" className="ds-link print:hidden">원문 보기 <ExternalLink className="w-3 h-3 inline" /></a>}
                 </li>
               ))}

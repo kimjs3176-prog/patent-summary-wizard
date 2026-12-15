@@ -19,28 +19,63 @@ export function datasheetSlots(kickers: string[]): Record<DatasheetSlot, number[
   return out;
 }
 
-/** 인쇄·PDF 직전: 쪽마다 본문이 넘치면 글자를 2%씩 줄인다(최소 78%). 그래도 넘치면 자르지 않고 쪽을 늘린다(ds-free). */
-export function fitDatasheet(root: HTMLElement | null, minScale = 0.78): void {
+/**
+ * Fit the print surface at one type size. Only opt-in extras are omitted, and
+ * only while a sheet overflows. The on-screen report and its evidence stay intact.
+ */
+export function fitDatasheet(root: HTMLElement | null): void {
   if (!root) return;
-  root.querySelectorAll<HTMLElement>(".ds-sheet").forEach((sheet) => {
-    sheet.classList.remove("ds-free");
-    let scale = 1;
-    sheet.style.setProperty("--ds-scale", "1");
+  unfitDatasheet(root);
+  const sheets = Array.from(root.querySelectorAll<HTMLElement>(".ds-sheet"));
+  let needsExtraSpace = false;
+  for (const sheet of sheets) {
     const body = sheet.querySelector<HTMLElement>(".ds-body");
-    if (!body) return;
-    const over = () => body.scrollHeight > body.clientHeight + 1;
-    while (over() && scale > minScale + 0.001) {
-      scale = Math.max(minScale, scale - 0.02);
-      sheet.style.setProperty("--ds-scale", scale.toFixed(2));
+    if (!body) continue;
+    const over = () => body.scrollHeight > body.clientHeight + 1 || sheet.scrollHeight > sheet.clientHeight + 1;
+    if (!over()) continue;
+    const note = body.ownerDocument.createElement("p");
+    note.className = "ds-compact-note";
+    note.textContent = "분량을 줄인 요약본입니다. 생략된 내용은 웹 요약서에서 확인하세요.";
+    body.append(note);
+
+    const omit = (node: HTMLElement) => node.classList.add("ds-print-omitted");
+    const visible = (node: HTMLElement) => node.getClientRects().length > 0;
+    // Keep the first two related patents and the regulatory citations/disclaimer.
+    const related = Array.from(body.querySelectorAll<HTMLElement>(".ds-related > ul > li")).slice(2).reverse();
+    const explanations = Array.from(body.querySelectorAll<HTMLElement>("[data-ds-print-extra='regulation-detail']")).reverse();
+    let omitted = false;
+    for (const node of [...related, ...explanations]) {
+      if (!over()) break;
+      if (visible(node)) { omit(node); omitted = true; }
     }
-    if (over()) sheet.classList.add("ds-free");
-  });
+
+    // Remove whole trailing paragraphs, preferring sections with more detail.
+    // Section headings, lead sentences, market figures, sources, and caveats are not candidates.
+    const sections = Array.from(body.querySelectorAll<HTMLElement>(".ds-text"))
+      .map(section => Array.from(section.querySelectorAll<HTMLElement>("[data-ds-print-extra='prose']")).filter(visible));
+    while (over()) {
+      const group = sections.reduce<HTMLElement[]>((best, group) => group.length > best.length ? group : best, []);
+      const node = group.pop();
+      if (!node) break;
+      omit(node);
+      omitted = true;
+    }
+    if (!omitted) note.remove();
+    if (over()) {
+      // Exceptional input: show all content without tiny text, clipping or a false 1/2 footer.
+      unfitDatasheet(root);
+      needsExtraSpace = true;
+      break;
+    }
+  }
+  if (needsExtraSpace) {
+    for (const sheet of sheets) sheet.classList.add("ds-free");
+  }
 }
 
-/** 인쇄가 끝나면 화면 글자 크기로 되돌린다 */
+/** Restore the exact screen content after the native print dialog closes. */
 export function unfitDatasheet(root: HTMLElement | null): void {
-  root?.querySelectorAll<HTMLElement>(".ds-sheet").forEach((sheet) => {
-    sheet.style.removeProperty("--ds-scale");
-    sheet.classList.remove("ds-free");
-  });
+  root?.querySelectorAll(".ds-sheet.ds-free").forEach(sheet => sheet.classList.remove("ds-free"));
+  root?.querySelectorAll(".ds-print-omitted").forEach(node => node.classList.remove("ds-print-omitted"));
+  root?.querySelectorAll(".ds-compact-note").forEach(note => note.remove());
 }

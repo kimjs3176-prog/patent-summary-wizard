@@ -17,7 +17,7 @@ import { Loader2 } from "lucide-react";
 type PatentData = BasePatentSummaryProps["patentData"];
 
 interface Props {
-  patentData: PatentData; patentNumber: string; title: string; govtPatent: GovtPatentData | null; owner: string | null;
+  patentData: PatentData; patentNumber: string; title: string; govtPatent: GovtPatentData | null; owner: string | null; ownerLoading: boolean;
   keywords: KwItem[]; onKeywordClick?: (k: string) => void;
   score: number | null; scoreSummary: string; scoreLoading: boolean; details: CommercializationDetails | null;
   trl: number | null; trlName: string | null | undefined; trlStage: string;
@@ -69,7 +69,7 @@ export function DatasheetReport(p: Props) {
   return (
     <div className="ds">
       <section className="ds-sheet" data-sheet="1">
-        <ReportHead patentData={patentData} title={p.title} govt={p.govtPatent} owner={p.owner} keywords={p.keywords} onKeywordClick={p.onKeywordClick} />
+        <ReportHead patentData={patentData} title={p.title} govt={p.govtPatent} owner={p.owner} ownerLoading={p.ownerLoading} keywords={p.keywords} onKeywordClick={p.onKeywordClick} />
         <div className="ds-body">
           <ScoreStrip score={p.score} scoreSummary={p.scoreSummary} scoreLoading={p.scoreLoading} details={p.details} trl={p.trl} trlName={p.trlName} trlStage={p.trlStage} />
           {isStreaming && sections.length === 0
