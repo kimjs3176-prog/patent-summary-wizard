@@ -1,6 +1,6 @@
 ---
 name: patent-ai-summary-platform
-description: Build or port a patent AI search/summary/commercialization-scoring/regulation-matching service for any institution, technology field, patent office API, LLM provider, and web stack. Use when a request involves institution-scoped patent portfolios, AI patent summaries, TRL or commercialization scoring, patent PDF reports, or exposing patent tooling as MCP.
+description: Build or port a patent AI search, summary, commercialization/TRL scoring and regulation-matching service for any institution, technology field, patent office API, LLM provider and web stack. Use when a request involves institution-scoped patent portfolios, AI patent summaries grounded in the patent text, TRL or commercialization scoring, patent PDF reports, or exposing patent tooling as MCP tools.
 ---
 
 # Patent AI Summary Platform (stack-agnostic)
@@ -52,6 +52,15 @@ server runtime, PDF renderer — see `references/stack-adapters.md`.
   caches and MCP responses. Scoping search but not number lookup is the classic bug.
 - **No fabricated summaries.** If the office API returns no usable title/abstract/claims,
   abort before calling the LLM and surface an error.
+- **Ground generated text before users see it.** After generation, check every numeric
+  effect claim against the source text and remove only the unsupported numeric clause,
+  keeping the sentence grammatical; never let a removal invent an improvement.
+- **Label every market figure by provenance** — official statistics (or an admin-approved
+  value) versus "AI estimate" — and pin the value per market so it does not drift.
+- **Regulations come from an official statute search only**, each with a public link and a
+  "confirm with the responsible ministry" note; never let the model name laws on its own.
+- **Similar patents must share a distinctive title term with the source**; boilerplate or
+  abstract-only overlap does not qualify, and the source's own numbers are excluded.
 - **Score lock.** Persist the commercialization result keyed by patent number and only
   recompute on explicit regeneration. Re-scoring per view destroys trust.
 - **Cache upstream payloads** (7-day TTL is a good default). Patent office APIs are slow
@@ -81,4 +90,5 @@ server runtime, PDF renderer — see `references/stack-adapters.md`.
 - 1 out-of-scope patent → rejected or clearly marked.
 - 1 keyword search + 1 inventor search → ranked, dead/rejected rights excluded.
 - PDF export → correct glyphs, headers, page folios.
-- MCP `search_patents` + `summarize_patent` against the deployed URL → 200 with content.
+- PDF export → exactly the intended page count (the reference service fixes A4 two pages).
+- Optional: MCP `search_patents` + `summarize_patent` against the deployed URL → 200 with content.

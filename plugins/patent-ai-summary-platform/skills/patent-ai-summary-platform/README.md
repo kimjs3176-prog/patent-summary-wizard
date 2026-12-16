@@ -6,7 +6,7 @@
 
 특정 프레임워크·런타임·DB·특허청 API·LLM 벤더에 종속되지 않습니다.
 스택별 결합 방법은 `references/stack-adapters.md` 에 분리되어 있습니다.
-(레퍼런스 구현: 농업분야 Agri IP Summary — React + 서버리스 함수 + Gemini + KIPRIS)
+(레퍼런스 구현: 한국농업기술진흥원 농식품분야 특허 지원 서비스 — React + 서버리스 함수 + OpenAI 호환 AI 게이트웨이 + KIPRIS)
 
 ---
 
@@ -16,8 +16,14 @@
 "○○원 보유 특허로 AI 요약 서비스 만들어줘", "출원인 범위를 바꿔줘",
 "USPTO 기준으로 포팅해줘" 같은 요청에 자동 참조됩니다.
 
+### 설치 (Claude Code 플러그인)
+```
+/plugin marketplace add kimjs3176-prog/patent-summary-wizard
+/plugin install patent-ai-summary-platform@patent-summary-wizard
+```
+
 ### 직접 호출
-채팅 입력창에 `/` 입력, 또는 왼쪽 하단 **+ 버튼 > Add skill**.
+채팅 입력창에 `/patent-ai-summary-platform` 입력.
 
 ### 프롬프트 예시
 ```
@@ -56,7 +62,7 @@
 | 유사특허 추천 | 의미 기반 유사 특허 + 매칭 사유 |
 | PDF 다운로드 | 러닝헤드·폴리오·북마크를 갖춘 편집 조판형 요약서 |
 | 일괄조회 | 다건 동시 입력, 좌측 목록 / 우측 요약서 분할 뷰 |
-| MCP 서버 | 도구 세트를 외부 AI 에이전트에 제공 |
+| (선택) MCP 서버 | 같은 엔드포인트를 외부 AI 에이전트용 도구로 제공 — 레퍼런스 구현에는 없음 |
 
 ---
 
@@ -116,3 +122,6 @@ patent-ai-summary-platform/
 - 비라틴 문자 PDF는 텍스트 런 단위로 내장 폰트 적용
 - 문법(조사·어미) 정규식 자동교정 금지 — 프롬프트 규칙으로 처리
 - 강조는 완전한 명사구 단위로만
+- 생성 직후 원문 근거 검증: 원문에 없는 효과 수치만 지우고 문장은 살림
+- 시장 수치는 '공식 통계'와 'AI 추정'을 구분 표시
+- 예상 규제는 공식 법령 검색 결과만, 원문 링크와 함께
