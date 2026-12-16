@@ -7,7 +7,7 @@ import { supabaseAdmin } from "../_shared/supabaseAdmin.ts";
 import { loadServerPatentData } from "../_shared/patentSource.ts";
 import { claimToRef, currentSeoulYear, extractGlobalClaims, extractMarketClaims, formatKrwEok, formatUsdEok, hasRequiredMarketFigures, isTrustedRef, isUsableRef, pickTrustedRef, reconcileMarketSection, refStatus, type MarketClaim, type MarketRef } from "./marketConsistency.ts";
 import { fetchKosisRef, findSeries } from "./kosis.ts";
-import { buildExpansionInstruction, buildSectionBalanceInstruction, findShortSections, mergeToppedUpSections } from "./sectionBalance.ts";
+import { buildExpansionInstruction, buildSectionBalanceInstruction, findShortSections, mergeToppedUpSections , finishedShortSections, TOP_UP_GRACE_MS } from "./sectionBalance.ts";
 import { stripUnsupportedEffectFigures } from "./summaryGrounding.ts";
 import { APPLICATION_GROUNDING_INSTRUCTION, cacheApplicationEvidence, groundApplications, readApplicationEvidence } from "./applicationGrounding.ts";
 import { BOLD_RULES, countBoldBySection, tidyBold } from "./boldPolicy.ts";
@@ -694,6 +694,38 @@ ${APPLICATION_GROUNDING_INSTRUCTION}
           let raw = "";
           let finishReason: string | null = null;
 
+          // 최저 분량 미달 섹션은 그 섹션이 끝나는 즉시(본문이 아직 쓰이는 동안) 따로 보완을 요청한다.
+          // 본문이 끝난 뒤에 요청하면 그 시간만큼 화면이 더 기다린다.
+          const topUpReplies: { title: string; reply: string }[] = [];
+          const topUpTasks: Promise<void>[] = [];
+          const topUpAsked = new Set<string>();
+          const topUpCtrl = new AbortController();
+          const scheduleTopUps = (ended: boolean) => {
+            for (const s of finishedShortSections(raw, ended)) {
+              if (topUpAsked.has(s.title)) continue;
+              topUpAsked.add(s.title);
+              console.log(`[SECTION FLOOR] ${trimmedPatent} short=${s.title}(${s.chars}) — topping up`);
+              topUpTasks.push(callAIChatCompletions({
+                model: summaryModel,
+                messages: [
+                  { role: "system", content: systemPrompt },
+                  { role: "user", content: userMessage },
+                  { role: "assistant", content: s.upTo.trim() },
+                  { role: "user", content: buildExpansionInstruction([s]) },
+                ],
+                max_tokens: Math.min(maxTokens, 2400),
+                reasoning_effort: "low",
+              }, { signal: topUpCtrl.signal }).then(async (r) => {
+                if (!r.ok) { await r.body?.cancel(); return; }
+                const j = await r.json();
+                topUpReplies.push({ title: s.title, reply: String(j?.choices?.[0]?.message?.content ?? "").trim() });
+              }).catch((e) => {
+                console.warn(`[SECTION FLOOR] ${trimmedPatent} top-up skipped (${s.title})`, (e as Error)?.name ?? e);
+              }));
+            }
+          };
+          let seenHeadings = 0;
+
           while (true) {
             const { done, value } = await reader.read();
             if (done) break;
@@ -713,6 +745,8 @@ ${APPLICATION_GROUNDING_INSTRUCTION}
                 if (typeof delta === "string" && delta) {
                   raw += delta;
                   // Do not display unverified figures or model-proposed claim labels, even briefly.
+                  const headings = raw.match(/^#{2,3}\s/gm)?.length ?? 0;
+                  if (headings > seenHeadings) { seenHeadings = headings; scheduleTopUps(false); }
                 }
               } catch { /* partial chunk — ignore */ }
             }
@@ -723,44 +757,27 @@ ${APPLICATION_GROUNDING_INSTRUCTION}
           console.log(`[AI STREAM DONE] ${trimmedPatent} finish=${finishReason ?? "null"} chars=${fullContent.length}`);
 
           if (!fullContent || fullContent.length < 200) {
+            topUpCtrl.abort();
             controller.enqueue(encoder.encode(`data: ${JSON.stringify({ error: "empty_response", message: "AI 응답이 비어 있습니다. 자동 재시도합니다." })}\n\n`));
             controller.enqueue(encoder.encode("data: [DONE]\n\n"));
             controller.close();
             return;
           }
 
-          // 최저 분량 미달 섹션이 있으면 1회 보완 생성 (시간 여유가 있을 때만, 결과가 나아질 때만 채택)
-          const short = findShortSections(fullContent);
-          if (short.length && Date.now() - streamStartedAt < 75000) {
-            console.log(`[SECTION FLOOR] ${trimmedPatent} short=${JSON.stringify(short)} — topping up`);
-            const topUpStartedAt = Date.now();
-            try {
-              // 부족한 섹션만 다시 받아 끼워 넣는다(전체를 다시 쓰게 하면 그만큼 더 기다린다).
-              const retryCtrl = new AbortController();
-              const retryTimer = setTimeout(() => retryCtrl.abort(), 40000);
-              const r = await callAIChatCompletions({
-                model: summaryModel,
-                messages: [
-                  { role: "system", content: systemPrompt },
-                  { role: "user", content: userMessage },
-                  { role: "assistant", content: fullContent },
-                  { role: "user", content: buildExpansionInstruction(short) },
-                ],
-                max_tokens: Math.min(maxTokens, 1500 + 900 * short.length),
-                reasoning_effort: "low",
-              }, { signal: retryCtrl.signal }).finally(() => clearTimeout(retryTimer));
-              if (r.ok) {
-                const j = await r.json();
-                const reply = String(j?.choices?.[0]?.message?.content ?? "").trim();
-                fullContent = mergeToppedUpSections(fullContent, reply, short.map((x) => x.title));
-                console.log(`[SECTION FLOOR] ${trimmedPatent} after=${JSON.stringify(findShortSections(fullContent))}`);
-              } else {
-                await r.body?.cancel();
-              }
-            } catch (e) {
-              console.warn(`[SECTION FLOOR] ${trimmedPatent} top-up skipped`, e);
-            }
-            topUpMs = Date.now() - topUpStartedAt;
+          // 마지막 섹션까지 확인하고, 아직 끝나지 않은 보완은 정해진 시간만 더 기다린다(늦으면 본문 그대로 내보낸다).
+          if (Date.now() - streamStartedAt < 75000) scheduleTopUps(true);
+          if (topUpTasks.length) {
+            const waitStartedAt = Date.now();
+            let graceTimer: ReturnType<typeof setTimeout> | undefined;
+            await Promise.race([
+              Promise.all(topUpTasks),
+              new Promise<void>((resolve) => { graceTimer = setTimeout(resolve, TOP_UP_GRACE_MS); }),
+            ]);
+            clearTimeout(graceTimer);
+            topUpCtrl.abort();
+            for (const t of topUpReplies) fullContent = mergeToppedUpSections(fullContent, t.reply, [t.title]);
+            topUpMs = Date.now() - waitStartedAt;
+            console.log(`[SECTION FLOOR] ${trimmedPatent} asked=${topUpTasks.length} answered=${topUpReplies.length} after=${JSON.stringify(findShortSections(fullContent))}`);
           }
 
           // 기관명 정규화: 구 명칭(농업기술실용화재단 등)을 현행 명칭으로 교정

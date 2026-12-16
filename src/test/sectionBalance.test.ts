@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { getSectionBudgets, SUMMARY_SECTIONS } from "../../supabase/functions/summarize-patent/sectionBalance";
+import { finishedShortSections, getSectionBudgets, SUMMARY_SECTIONS } from "../../supabase/functions/summarize-patent/sectionBalance";
 
 describe("summary section balance budgets", () => {
   it("gives all five sections equal default budgets", () => {
@@ -64,5 +64,24 @@ describe("summary section top-up merge", () => {
     expect(mergeToppedUpSections(base, `## 기술분야\n\n${"라".repeat(2000)}`, ["기술분야"])).toBe(base);
     expect(mergeToppedUpSections(base, `## 상용화전망\n\n${"라".repeat(600)}`, ["기술분야"])).toBe(base);
     expect(mergeToppedUpSections(base, "보완할 내용이 없습니다.", ["기술분야"])).toBe(base);
+  });
+});
+
+describe("본문 작성 중 분량 보완 시작 시점", () => {
+  const long = "가".repeat(400);
+  const short = "나".repeat(300);
+
+  it("다음 제목이 시작된 섹션만 끝난 것으로 보고, 쓰는 중인 마지막 섹션은 건드리지 않는다", () => {
+    const partial = `## 기술분야\n${short}\n\n## 발명요약 및 특징\n${long}\n\n## 관련시장 동향\n짧게 쓰는 중`;
+    const found = finishedShortSections(partial);
+    expect(found.map((s) => s.title)).toEqual(["기술분야"]);
+    expect(found[0].chars).toBe(300);
+    expect(found[0].upTo).toBe(`## 기술분야\n${short}\n\n`);
+  });
+
+  it("본문이 끝나면 마지막 섹션도 확인한다", () => {
+    const done = `## 기술분야\n${long}\n\n## 상용화전망\n${short}`;
+    expect(finishedShortSections(done)).toEqual([]);
+    expect(finishedShortSections(done, true).map((s) => s.title)).toEqual(["상용화전망"]);
   });
 });

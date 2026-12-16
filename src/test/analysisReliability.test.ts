@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { parseTrl, parseScore, validAssessment } from "../../supabase/functions/analyze-commercialization/scoreValidation";
+import { isCommentaryTooShort, parseTrl, parseScore, validAssessment } from "../../supabase/functions/analyze-commercialization/scoreValidation";
 import { completeResponse, lookupOutcome, lookupStatus, patentPage, usablePatentXml } from "../../supabase/functions/_shared/lookupOutcome";
 import { cacheApplicationEvidence, groundApplications, readApplicationEvidence } from "../../supabase/functions/summarize-patent/applicationGrounding";
 import { sourceAvailability, assessmentEvidence, leadingIndices, titleDifference } from "@/lib/assessmentEvidence";
@@ -54,5 +54,21 @@ describe("원문과 관심특허", () => {
     expect(leadingIndices([80, null])).toEqual([false, false]);
     expect(assessmentEvidence({}).label).toBe("평가 보류");
     expect(titleDifference("쌀 발효", "쌀 발효 과자 제조방법")).toEqual(["과자"]);
+  });
+});
+
+describe("저장된 점수 설명문 재생성 기준", () => {
+  const reason = "사료 제조사 대상 통상실시권 이전 방식의 사업화 모델이 도출되어 있어 보통 수준으로 평가된다."; // 프롬프트가 요청하는 40~65자 범위
+  const analysis = "신규 유산균주를 활용해 면역 인자를 활성화하는 소재 기술이다. 대량 배양 최적화와 현장 실증이 사업화의 관건이다.";
+
+  it("프롬프트가 요청한 분량의 설명문은 다시 만들지 않는다", () => {
+    expect(reason.length).toBeLessThan(70);
+    expect(isCommentaryTooShort([reason, reason, reason, analysis])).toBe(false);
+  });
+
+  it("비었거나 잘린 설명문만 다시 만든다", () => {
+    expect(isCommentaryTooShort([reason, "", reason, analysis])).toBe(true);
+    expect(isCommentaryTooShort([reason, reason, "적용 산업이", analysis])).toBe(true);
+    expect(isCommentaryTooShort([reason, reason, reason, "신규 유산균주를 활용해"])).toBe(true);
   });
 });

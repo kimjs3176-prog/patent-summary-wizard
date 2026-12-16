@@ -60,6 +60,9 @@ export function buildExpansionInstruction(short: { title: string; chars: number 
 
 const SECTION_TOP_UP_MAX_CHARS = 900;
 
+/** Once the main text has ended, a top-up still running is waited for at most this long, then dropped. */
+export const TOP_UP_GRACE_MS = 6000;
+
 function splitSections(content: string) {
   const norm = (t: string) => t.replace(/\s+/g, "");
   return content.split(/^(?=#{2,3}\s)/m).map((part) => {
@@ -91,4 +94,22 @@ export function mergeToppedUpSections(content: string, reply: string, targets: r
     const tail = s.body.match(/\s*$/)?.[0] ?? "";
     return `${s.head}\n${next}${tail || "\n"}`;
   }).join("");
+}
+
+/**
+ * Short sections that are already finished in a partly streamed summary: a section counts as finished
+ * once the next heading has started (or, with `ended`, when the whole text is in). `upTo` is the text
+ * through that section, so its top-up can start while the rest is still being written.
+ */
+export function finishedShortSections(partial: string, ended = false, min = SECTION_MIN_CHARS) {
+  const parts = splitSections(partial);
+  const out: { title: string; chars: number; upTo: string }[] = [];
+  let upTo = "";
+  parts.forEach((s, i) => {
+    upTo += s.part;
+    if (!s.title || (!ended && i === parts.length - 1)) return;
+    const chars = bodyLength(s.body);
+    if (chars < min && !out.some((o) => o.title === s.title)) out.push({ title: s.title, chars, upTo });
+  });
+  return out;
 }
