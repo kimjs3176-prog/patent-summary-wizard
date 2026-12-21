@@ -64,7 +64,8 @@ async function fetchWithRetry(
     } catch (err) {
       clearTimeout(timer);
       lastErr = err;
-      if (attempt === retries) break;
+      // A timed-out call is not sent again: the repeat would wait out the same slow upstream.
+      if (attempt === retries || ctrl.signal.aborted) break;
       await new Promise((r) => setTimeout(r, 400 * (attempt + 1)));
     }
   }
@@ -386,7 +387,8 @@ JSON만 출력:
 
               kiprisStats.calls++;
               const { status, text } = await patentPage([applicantFilter, "title", kw], () =>
-                fetchWithRetry(url.toString(), {}, { timeoutMs: 8000, retries: 1 }));
+                // 13s, not 8s: a slow-but-alive KIPRIS answers in 9~15s (see search-patents/searchBudget.ts).
+                fetchWithRetry(url.toString(), {}, { timeoutMs: 13000, retries: 1 }));
               kiprisStats.statuses[status] = (kiprisStats.statuses[status] ?? 0) + 1;
               if (status !== 200 || !usablePatentXml(text)) {
                 const errMatch = text.match(/<resultMsg>([^<]*)<\/resultMsg>/);
