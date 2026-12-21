@@ -12,8 +12,13 @@
 /** Whole-request ceilings. Must stay below the browser's wait in src/lib/searchRequest.ts. */
 export const SEARCH_BUDGET_MS = 20_000;
 export const FIELD_SEARCH_BUDGET_MS = 25_000;
-/** One upstream attempt. Healthy KIPRIS answers in 1~3s. */
+/** One upstream attempt once KIPRIS has answered in this request. Healthy KIPRIS answers in 1~3s. */
 export const UPSTREAM_ATTEMPT_MS = 8_000;
+/**
+ * Attempts before the first answer wait longer: a slow-but-alive KIPRIS answers in 9~15s,
+ * and cutting it at 8s turned every search into "upstream failed" although results were coming.
+ */
+export const FIRST_ANSWER_ATTEMPT_MS = 16_000;
 /** Below this much time left a new call cannot realistically finish. */
 export const MIN_ATTEMPT_MS = 1_500;
 /** This many failures with no success at all means the upstream is down (one round of institutes). */
@@ -48,7 +53,7 @@ export function createSearchBudget(totalMs: number, now: () => number = Date.now
     remaining,
     upstreamDown,
     canStart: () => remaining() >= MIN_ATTEMPT_MS && !upstreamDown(),
-    attemptMs: () => Math.max(1, Math.min(UPSTREAM_ATTEMPT_MS, remaining())),
+    attemptMs: () => Math.max(1, Math.min(stats.ok === 0 ? FIRST_ANSWER_ATTEMPT_MS : UPSTREAM_ATTEMPT_MS, remaining())),
     canRetry: () => stats.ok > 0 && remaining() >= MIN_ATTEMPT_MS * 2,
     record: (ok) => { if (ok) stats.ok++; else stats.failed++; },
     skip: () => { stats.skipped++; },

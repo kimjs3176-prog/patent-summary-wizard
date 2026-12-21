@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   createSearchBudget, MIN_ATTEMPT_MS, runPool, SEARCH_BUDGET_MS, FIELD_SEARCH_BUDGET_MS,
-  UPSTREAM_ATTEMPT_MS, UPSTREAM_DOWN_AFTER,
+  UPSTREAM_ATTEMPT_MS, UPSTREAM_DOWN_AFTER, FIRST_ANSWER_ATTEMPT_MS,
 } from "../../supabase/functions/search-patents/searchBudget";
 import { SEARCH_REQUEST } from "@/lib/searchRequest";
 
@@ -11,6 +11,18 @@ const clock = () => {
 };
 
 describe("검색 시간 한도", () => {
+  it("첫 응답 전에는 느린 외부 조회를 더 오래 기다리고, 그래도 전체 한도는 넘지 않는다", () => {
+    const c = clock();
+    const budget = createSearchBudget(SEARCH_BUDGET_MS, c.now);
+    expect(budget.attemptMs()).toBe(FIRST_ANSWER_ATTEMPT_MS);
+    expect(FIRST_ANSWER_ATTEMPT_MS).toBeGreaterThan(UPSTREAM_ATTEMPT_MS);
+    expect(FIRST_ANSWER_ATTEMPT_MS).toBeLessThan(SEARCH_BUDGET_MS);
+    c.tick(SEARCH_BUDGET_MS - 5000);
+    expect(budget.attemptMs()).toBe(5000);
+    budget.record(true);
+    expect(budget.attemptMs()).toBe(5000);
+  });
+
   it("한도가 거의 끝나면 새 외부 조회를 시작하지 않고, 진행 중인 조회도 한도 안에서 끝난다", () => {
     const c = clock();
     const budget = createSearchBudget(SEARCH_BUDGET_MS, c.now);

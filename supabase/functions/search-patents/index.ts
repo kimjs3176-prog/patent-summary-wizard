@@ -488,7 +488,7 @@ serve(withRequestLog(FN, async (req: Request, logger: RequestLogger): Promise<Re
     const rawTrim = rawInput.trim();
 
     // KIPRIS 호출 통계 — 요청마다 수십 건이 나가므로 건별이 아니라 요청 끝에 한 줄로 기록한다.
-    const kiprisStats = { calls: 0, failed: 0, upstreamErrors: 0, hits: 0, statuses: {} as Record<string, number> };
+    const kiprisStats = { calls: 0, failed: 0, upstreamErrors: 0, hits: 0, slowestMs: 0, statuses: {} as Record<string, number> };
 
     // KIPRIS 단일 요청 (title 또는 abstract 검색)
     const kiprisSearch = async (
@@ -519,6 +519,7 @@ serve(withRequestLog(FN, async (req: Request, logger: RequestLogger): Promise<Re
           return [];
         }
         kiprisStats.calls++;
+        const sentAt = Date.now();
         const { status, text } = await patentPage([org.name, field, kw], async () => {
           try {
             return await fetchWithTimeout(url.toString(), {}, budget.attemptMs());
@@ -528,6 +529,7 @@ serve(withRequestLog(FN, async (req: Request, logger: RequestLogger): Promise<Re
             return await fetchWithTimeout(url.toString(), {}, budget.attemptMs());
           }
         });
+        kiprisStats.slowestMs = Math.max(kiprisStats.slowestMs, Date.now() - sentAt);
         kiprisStats.statuses[status] = (kiprisStats.statuses[status] ?? 0) + 1;
         if (status === 200 && usablePatentXml(text)) {
           const parsed = parsePatentsFromXml(text, org.name);
