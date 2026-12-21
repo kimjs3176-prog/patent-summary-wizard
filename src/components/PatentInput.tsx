@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { useNavigate } from "react-router-dom";
 import { KeywordSearchResult } from "@/components/PatentSummary/types";
 import { safeFetch } from "@/lib/safeFetch";
+import { SEARCH_REQUEST } from "@/lib/searchRequest";
 import { parseIpNumber, parseIpNumberList, isBatchNumberInput, IP_KIND_LABEL } from "@/lib/ipNumber";
 import { classifyQuery, INTENT_HINT } from "@/lib/queryIntent";
 import { SUGGESTED_QUESTIONS } from "@/lib/patentChat";
@@ -287,8 +288,7 @@ export function PatentInput({ onSubmit, isLoading, onKeywordSearch, placeholder,
           Authorization: `Bearer ${import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY}`
         },
         body: JSON.stringify({ keyword }),
-        timeoutMs: 45000,
-        retries: 1,
+        ...SEARCH_REQUEST,
       });
       const result = await response.json().catch(() => ({ success: false, error: "응답 형식이 올바르지 않습니다." }));
       if (result.success && result.patents) {

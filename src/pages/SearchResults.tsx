@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { PageLayout } from "@/components/layout/PageLayout";
 import { SmartSearchBox } from "@/components/SmartSearchBox";
 import { safeFetch } from "@/lib/safeFetch";
+import { SEARCH_REQUEST } from "@/lib/searchRequest";
 // Charts (recharts) are only needed for field searches; keep them out of every /search visit.
 const FieldTrendPanel = lazy(() => import("@/components/FieldTrendPanel").then((m) => ({ default: m.FieldTrendPanel })));
 import { SearchFilterBar } from "@/components/search/SearchFilterBar";
@@ -120,8 +121,7 @@ export default function SearchResults() {
               Authorization: `Bearer ${import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY}`,
             },
             body: JSON.stringify(fieldId ? { keyword, fieldId } : { keyword }),
-            timeoutMs: 45000,
-            retries: 2,
+            ...SEARCH_REQUEST,
           }
         );
         const result = await response.json().catch(() => ({ success: false, error: "응답 형식이 올바르지 않습니다." }));

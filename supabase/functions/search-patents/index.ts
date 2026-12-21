@@ -8,12 +8,13 @@ import { supabaseAdmin } from "../_shared/supabaseAdmin.ts";
 import { resolveKiprisKey } from "../_shared/kipris.ts";
 import { log, withRequestLog, type RequestLogger } from "../_shared/log.ts";
 import { classifyTechnology, FIELD_SEARCH_TERMS, isTechnologyFieldId } from "../_shared/technologyFields.ts";
+import { createSearchBudget, FIELD_SEARCH_BUDGET_MS, runPool, SEARCH_BUDGET_MS } from "./searchBudget.ts";
 import { buildConceptGroups, buildPlanQueries, preserveNegativeNeed, rankNaturalLanguage, sanitizeNlTerms, sanitizeSynonymMap } from "./nlRelevance.ts";
 
 const FN = "search-patents";
 
 
-// Fetch with timeout + retry on transient errors
+// Fetch with a per-attempt timeout
 async function fetchWithTimeout(
   url: string,
   options: RequestInit = {},
@@ -26,32 +27,6 @@ async function fetchWithTimeout(
   } finally {
     clearTimeout(timer);
   }
-}
-
-async function fetchWithRetry(
-  url: string,
-  options: RequestInit = {},
-  { retries = 2, timeoutMs = 10000, baseDelay = 600 } = {},
-): Promise<Response> {
-  let lastErr: unknown;
-  for (let attempt = 0; attempt <= retries; attempt++) {
-    try {
-      return await fetchWithTimeout(url, options, timeoutMs);
-    } catch (err) {
-      lastErr = err;
-      const msg = err instanceof Error ? err.message : String(err);
-      const retryable =
-        msg.includes("abort") ||
-        msg.includes("timeout") ||
-        msg.includes("Connection") ||
-        msg.includes("ECONNRESET") ||
-        msg.includes("network");
-      if (!retryable || attempt === retries) break;
-      const delay = baseDelay * Math.pow(2, attempt) + Math.random() * 200;
-      await new Promise((r) => setTimeout(r, delay));
-    }
-  }
-  throw lastErr instanceof Error ? lastErr : new Error(String(lastErr));
 }
 
 interface KeywordSearchResult {
@@ -377,6 +352,16 @@ serve(withRequestLog(FN, async (req: Request, logger: RequestLogger): Promise<Re
     }
     logger.info("cache.miss", { fieldId });
 
+    // The same search already running on this instance (double submit, browser retry):
+    // join it instead of sending the same KIPRIS fan-out again.
+    const running = IN_FLIGHT.get(cacheKey);
+    if (running) {
+      logger.info("search.joined", { fieldId });
+      return (await running).clone();
+    }
+    const budget = createSearchBudget(fieldId ? FIELD_SEARCH_BUDGET_MS : SEARCH_BUDGET_MS);
+    const work = (async (): Promise<Response> => {
+
     // Determine if this is a natural language query and extract keywords
     const rawInput = keyword.trim();
     let searchKeywords: string[] = [];
@@ -528,18 +513,33 @@ serve(withRequestLog(FN, async (req: Request, logger: RequestLogger): Promise<Re
         url.searchParams.set("descSort", "true");
         url.searchParams.set("patent", "true");
         url.searchParams.set("utility", "true");
+        // Out of time, or KIPRIS has not answered a single call: do not queue more work.
+        if (!budget.canStart()) {
+          budget.skip();
+          return [];
+        }
         kiprisStats.calls++;
-        const { status, text } = await patentPage([org.name, field, kw], () =>
-          fetchWithRetry(url.toString(), {}, { retries: 1, timeoutMs: 12000, baseDelay: 500 }));
+        const { status, text } = await patentPage([org.name, field, kw], async () => {
+          try {
+            return await fetchWithTimeout(url.toString(), {}, budget.attemptMs());
+          } catch (e) {
+            if (!budget.canRetry()) throw e;
+            await new Promise((r) => setTimeout(r, 300));
+            return await fetchWithTimeout(url.toString(), {}, budget.attemptMs());
+          }
+        });
         kiprisStats.statuses[status] = (kiprisStats.statuses[status] ?? 0) + 1;
         if (status === 200 && usablePatentXml(text)) {
           const parsed = parsePatentsFromXml(text, org.name);
           kiprisStats.hits += parsed.length;
+          budget.record(true);
           return parsed;
         }
         kiprisStats.upstreamErrors++;
+        budget.record(false);
       } catch (e) {
         kiprisStats.failed++;
+        budget.record(false);
         logger.warn("kipris.search.error", { field, org: org.name, error: e });
       }
       return [];
@@ -570,15 +570,13 @@ serve(withRequestLog(FN, async (req: Request, logger: RequestLogger): Promise<Re
       const tasks: Array<() => Promise<KeywordSearchResult[]>> = [];
       for (const term of terms) for (const org of AGRI_ORGANIZATIONS) tasks.push(() => kiprisSearch(term, org, "title"));
       for (const term of terms.slice(0, 3)) for (const org of AGRI_ORGANIZATIONS) tasks.push(() => kiprisSearch(term, org, "abstract"));
-      for (let i = 0; i < tasks.length; i += 6) {
-        (await Promise.all(tasks.slice(i, i + 6).map(fn => fn()))).forEach(collect);
-      }
+      await runPool(tasks, collect);
       const matched = allPatents.filter(p => p.ipc && classifyTechnology(p.ipc) === fieldId);
       const unknown = allPatents.filter(p => !p.ipc);
       const relevant = [...matched, ...(matched.length < 10 ? unknown : [])]
         .sort((a, b) => (b.applicationDate || "").localeCompare(a.applicationDate || ""));
-      logger.info("search.done", { mode: "field", fieldId, matched: matched.length, candidates: allPatents.length, kipris: kiprisStats });
-      const outcome = lookupOutcome(kiprisStats.calls, kiprisStats.failed + kiprisStats.upstreamErrors);
+      logger.info("search.done", { mode: "field", fieldId, matched: matched.length, candidates: allPatents.length, kipris: kiprisStats, searchMs: budget.elapsed(), skipped: budget.stats.skipped });
+      const outcome = lookupOutcome(kiprisStats.calls, kiprisStats.failed + kiprisStats.upstreamErrors, budget.stats.skipped > 0);
       const payload = { ...outcome, patents: relevant.slice(0, 100), keyword: keyword.trim(), totalCount: relevant.length, recommendedQueries: terms, fieldId };
       if (outcome.success && !outcome.partial && relevant.length > 0) SEARCH_CACHE.set(cacheKey, { at: Date.now(), payload });
       return new Response(JSON.stringify(payload), { status: lookupStatus(outcome), headers: { ...corsHeaders, "Content-Type": "application/json" } });
@@ -663,10 +661,7 @@ serve(withRequestLog(FN, async (req: Request, logger: RequestLogger): Promise<Re
           tasks.push(() => kiprisSearch(q, org, "title"));
         }
       }
-      for (let i = 0; i < tasks.length && allPatents.length < EARLY_EXIT_HITS; i += 6) {
-        const batch = await Promise.all(tasks.slice(i, i + 6).map(fn => fn()));
-        batch.forEach(collect);
-      }
+      await runPool(tasks, collect, () => allPatents.length < EARLY_EXIT_HITS);
     }
 
     // Stage 3: abstract search — title alone misses many filings where the keyword
@@ -682,10 +677,7 @@ serve(withRequestLog(FN, async (req: Request, logger: RequestLogger): Promise<Re
           tasks.push(() => kiprisSearch(q, org, "abstract"));
         }
       }
-      for (let i = 0; i < tasks.length && (nlAbsQueries.length > 0 || allPatents.length < EARLY_EXIT_HITS); i += 6) {
-        const batch = await Promise.all(tasks.slice(i, i + 6).map(fn => fn()));
-        batch.forEach(collect);
-      }
+      await runPool(tasks, collect, () => nlAbsQueries.length > 0 || allPatents.length < EARLY_EXIT_HITS);
     }
 
     // Stage 4: per-token recall net — multi-word inputs (e.g. "기능성 식품 건강")
@@ -715,10 +707,7 @@ serve(withRequestLog(FN, async (req: Request, logger: RequestLogger): Promise<Re
           tasks.push(() => kiprisSearch(t, org, "abstract"));
         }
       }
-      for (let i = 0; i < tasks.length && allPatents.length < EARLY_EXIT_HITS * 2; i += 6) {
-        const batch = await Promise.all(tasks.slice(i, i + 6).map(fn => fn()));
-        batch.forEach(collect);
-      }
+      await runPool(tasks, collect, () => allPatents.length < EARLY_EXIT_HITS * 2);
     }
 
     // Exclude patents that have exceeded the 20-year term from application date
@@ -925,9 +914,11 @@ serve(withRequestLog(FN, async (req: Request, logger: RequestLogger): Promise<Re
       relevant: relevant.length,
       returned: topPatents.length,
       kipris: kiprisStats,
+      searchMs: budget.elapsed(),
+      skipped: budget.stats.skipped,
     });
 
-    const outcome = lookupOutcome(kiprisStats.calls, kiprisStats.failed + kiprisStats.upstreamErrors);
+    const outcome = lookupOutcome(kiprisStats.calls, kiprisStats.failed + kiprisStats.upstreamErrors, budget.stats.skipped > 0);
     const payload = {
       ...outcome,
       patents: topPatents,
@@ -961,6 +952,13 @@ serve(withRequestLog(FN, async (req: Request, logger: RequestLogger): Promise<Re
       status: lookupStatus(outcome),
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
+    })();
+    IN_FLIGHT.set(cacheKey, work);
+    try {
+      return (await work).clone();
+    } finally {
+      if (IN_FLIGHT.get(cacheKey) === work) IN_FLIGHT.delete(cacheKey);
+    }
   } catch (error) {
     logger.error("request.error", { error });
     return new Response(
@@ -973,6 +971,8 @@ serve(withRequestLog(FN, async (req: Request, logger: RequestLogger): Promise<Re
 // Per-instance LRU-ish cache for search responses (15 minutes)
 const SEARCH_CACHE_TTL_MS = 15 * 60 * 1000;
 const SEARCH_CACHE = new Map<string, { at: number; payload: unknown }>();
+/** Searches currently running on this instance, by cache key. Bodies stay unread; callers get a clone. */
+const IN_FLIGHT = new Map<string, Promise<Response>>();
 
 // 날짜 포맷팅: 20231015 -> 2023.10.15
 function formatDate(dateStr: string): string {
