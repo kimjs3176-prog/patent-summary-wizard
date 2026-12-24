@@ -20,6 +20,8 @@ import { ACCENT_HEX, parseSections, formatAiModelLabel } from "./toss/helpers";
 import { ActionBar } from "./toss/ActionBar";
 import { ShareDialog } from "./toss/ShareDialog";
 import { DatasheetReport } from "./toss/DatasheetReport";
+import { PatentVideoCard } from "./PatentVideoCard";
+import { findPatentVideo } from "@/lib/patentVideo";
 
 interface TossPatentSummaryProps extends BasePatentSummaryProps {
   onKeywordClick?: (keyword: string) => void;
@@ -50,6 +52,10 @@ function TossPatentSummaryInner({
 }: TossPatentSummaryProps) {
   const { settings } = useSiteSettings();
   const trlConfig = useTrlConfig();
+  const patentVideo = useMemo(
+    () => findPatentVideo(settings.patent_videos, patentData?.applicationNumber, patentNumber),
+    [settings.patent_videos, patentData?.applicationNumber, patentNumber],
+  );
   const { isFavorite, toggleFavorite, favorites, updateFavorite } = useFavoritePatents();
   const patentIsFavorite = patentNumber ? isFavorite(patentNumber) : false;
 
@@ -273,6 +279,8 @@ function TossPatentSummaryInner({
           미완료 항목을 ‘확인 보류’로 표시하고 부분 출력
         </label>
       )}
+
+      {patentVideo && <PatentVideoCard video={patentVideo} title={title} />}
 
       <div ref={(node) => { aiBodyRef.current = node; printRef.current = node; }} data-toss-summary data-toss-surface className="bp-doc precision-report border border-border overflow-hidden max-w-[864px] mx-auto">
         <div className="px-5 sm:px-7 pb-12">
