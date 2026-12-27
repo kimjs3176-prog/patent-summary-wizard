@@ -83,6 +83,16 @@ AI가 쓴 글을 그대로 내보내지 않도록 서버가 먼저 걸러 냅니
 - 시장 규모는 대응하는 국가통계가 없으면 'AI 추정'으로 표시되는 참고값이고, 예상 규제는 소관부처 확인이 필요합니다.
 - 출원도우미는 개발 중인 기능이며 결과물은 참고 자료입니다. 특허 출원이나 등록을 보장하지 않으므로 출원 전에 변리사 검토가 필요합니다.
 
+## Claude 플러그인
+
+이 서비스의 설계를 다른 기관·분야로 옮길 수 있게 정리한 스킬을 Claude 플러그인으로 배포합니다. 문서만 담겨 있어 코드를 실행하거나 데이터를 보내지 않습니다.
+
+- 위치: `plugins/patent-ai-summary-platform/` (매니페스트 `.claude-plugin/plugin.json`, 라이선스 Apache-2.0)
+- 마켓플레이스: 저장소 루트의 `.claude-plugin/marketplace.json`
+- 설치: `/plugin marketplace add kimjs3176-prog/patent-summary-wizard` 후 `/plugin install patent-ai-summary-platform@patent-summary-wizard`
+- 점검: `claude plugin validate plugins/patent-ai-summary-platform --strict`
+- `.agents/skills/patent-ai-summary-platform` 은 같은 스킬을 가리키는 바로가기입니다. 스킬은 플러그인 폴더에서만 고칩니다.
+
 ## 오픈소스
 
 React, Vite, Tailwind CSS, shadcn/ui, Supabase JS, jsPDF, html2canvas 등 MIT·ISC·Apache-2.0·BSD 계열의 허용형 라이선스 구성요소를 씁니다.

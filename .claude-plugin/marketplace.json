@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-marketplace.json",
+  "name": "patent-summary-wizard",
+  "description": "Plugins published from the agri-food patent support service (KOAT).",
+  "owner": {
+    "name": "Korea Agriculture Technology Promotion Agency (KOAT)"
+  },
+  "plugins": [
+    {
+      "name": "patent-ai-summary-platform",
+      "source": "./plugins/patent-ai-summary-platform",
+      "description": "Blueprint skill for an institution-scoped patent search, AI summary, TRL/commercialization scoring and regulation-matching service.",
+      "category": "development",
+      "tags": ["patent", "kipris", "trl", "technology-transfer"]
+    }
+  ]
+}
