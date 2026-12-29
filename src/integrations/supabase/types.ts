@@ -20,6 +20,7 @@ export type Database = {
           password_hash: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           id?: number
           password_hash: string
@@ -38,6 +39,7 @@ export type Database = {
           visit_count: number
           visit_date: string
         }
+        ComputedFields: never
         Insert: {
           updated_at?: string
           visit_count?: number
@@ -57,6 +59,7 @@ export type Database = {
           request_count: number
           window_start: string
         }
+        ComputedFields: never
         Insert: {
           bucket: string
           identifier: string
@@ -87,6 +90,7 @@ export type Database = {
           transfer_status: string | null
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           category?: string | null
           contact_info?: string | null
@@ -132,6 +136,7 @@ export type Database = {
           status: string
           verified_at: string | null
         }
+        ComputedFields: never
         Insert: {
           base_value_eok: number
           base_year: number
@@ -170,6 +175,7 @@ export type Database = {
           title: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           content?: string | null
           created_at?: string
@@ -203,6 +209,7 @@ export type Database = {
           patent_number: string
           summary_content: string
         }
+        ComputedFields: never
         Insert: {
           analysis_mode?: string
           cache_version?: string
@@ -231,8 +238,9 @@ export type Database = {
           reference_case_ids: string[]
           result_hash: string | null
           source_hash: string | null
-          validation: Json
+          validation: NonNullable<Json>
         }
+        ComputedFields: never
         Insert: {
           analysis_kind: string
           created_at?: string
@@ -242,7 +250,7 @@ export type Database = {
           reference_case_ids?: string[]
           result_hash?: string | null
           source_hash?: string | null
-          validation?: Json
+          validation?: NonNullable<Json>
         }
         Update: {
           analysis_kind?: string
@@ -253,13 +261,13 @@ export type Database = {
           reference_case_ids?: string[]
           result_hash?: string | null
           source_hash?: string | null
-          validation?: Json
+          validation?: NonNullable<Json>
         }
         Relationships: []
       }
       patent_analysis_cases: {
         Row: {
-          evidence: Json
+          evidence: NonNullable<Json>
           field_id: string
           id: string
           identity_keys: string[]
@@ -269,10 +277,11 @@ export type Database = {
           source_hash: string
           status: string
           updated_at: string
-          validation: Json
+          validation: NonNullable<Json>
         }
+        ComputedFields: never
         Insert: {
-          evidence?: Json
+          evidence?: NonNullable<Json>
           field_id: string
           id?: string
           identity_keys?: string[]
@@ -282,10 +291,10 @@ export type Database = {
           source_hash: string
           status?: string
           updated_at?: string
-          validation?: Json
+          validation?: NonNullable<Json>
         }
         Update: {
-          evidence?: Json
+          evidence?: NonNullable<Json>
           field_id?: string
           id?: string
           identity_keys?: string[]
@@ -295,7 +304,7 @@ export type Database = {
           source_hash?: string
           status?: string
           updated_at?: string
-          validation?: Json
+          validation?: NonNullable<Json>
         }
         Relationships: []
       }
@@ -304,25 +313,26 @@ export type Database = {
           cache_version: string
           created_at: string
           id: string
-          patent_data: Json
+          patent_data: NonNullable<Json>
           patent_number: string
-          related_patents: Json
+          related_patents: NonNullable<Json>
         }
+        ComputedFields: never
         Insert: {
           cache_version?: string
           created_at?: string
           id?: string
-          patent_data?: Json
+          patent_data?: NonNullable<Json>
           patent_number: string
-          related_patents?: Json
+          related_patents?: NonNullable<Json>
         }
         Update: {
           cache_version?: string
           created_at?: string
           id?: string
-          patent_data?: Json
+          patent_data?: NonNullable<Json>
           patent_number?: string
-          related_patents?: Json
+          related_patents?: NonNullable<Json>
         }
         Relationships: []
       }
@@ -343,6 +353,7 @@ export type Database = {
           trl: number
           trl_reason: string | null
         }
+        ComputedFields: never
         Insert: {
           analysis?: string | null
           business_reason?: string | null
@@ -384,6 +395,7 @@ export type Database = {
           patent_title: string | null
           searched_at: string
         }
+        ComputedFields: never
         Insert: {
           id?: number
           patent_number: string
@@ -407,6 +419,7 @@ export type Database = {
           patent_title: string | null
           search_count: number
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           id?: string
@@ -439,6 +452,7 @@ export type Database = {
           title: string
           years_since: number | null
         }
+        ComputedFields: never
         Insert: {
           acquired_year?: number | null
           application_number: string
@@ -472,24 +486,25 @@ export type Database = {
           created_at: string
           expires_at: string
           id: string
-          images: Json
-          keywords: Json
+          images: NonNullable<Json>
+          keywords: NonNullable<Json>
           patent_number: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           expires_at?: string
           id?: string
-          images?: Json
-          keywords?: Json
+          images?: NonNullable<Json>
+          keywords?: NonNullable<Json>
           patent_number: string
         }
         Update: {
           created_at?: string
           expires_at?: string
           id?: string
-          images?: Json
-          keywords?: Json
+          images?: NonNullable<Json>
+          keywords?: NonNullable<Json>
           patent_number?: string
         }
         Relationships: []
@@ -499,19 +514,20 @@ export type Database = {
           category: string
           fetched_at: string
           id: string
-          patents: Json
+          patents: NonNullable<Json>
         }
+        ComputedFields: never
         Insert: {
           category: string
           fetched_at?: string
           id?: string
-          patents?: Json
+          patents?: NonNullable<Json>
         }
         Update: {
           category?: string
           fetched_at?: string
           id?: string
-          patents?: Json
+          patents?: NonNullable<Json>
         }
         Relationships: []
       }
@@ -523,6 +539,7 @@ export type Database = {
           patent_number: string | null
           rating: number
         }
+        ComputedFields: never
         Insert: {
           comment?: string | null
           created_at?: string
@@ -546,6 +563,7 @@ export type Database = {
           updated_at: string
           value: string | null
         }
+        ComputedFields: never
         Insert: {
           id?: string
           key: string
@@ -600,7 +618,7 @@ export type Database = {
         }[]
       }
       get_satisfaction_stats: {
-        Args: never
+        Args: Record<PropertyKey, never>
         Returns: {
           avg_rating: number
           bucket: string
@@ -613,7 +631,10 @@ export type Database = {
           responses: number
         }[]
       }
-      increment_daily_visit: { Args: never; Returns: undefined }
+      increment_daily_visit: {
+        Args: Record<PropertyKey, never>
+        Returns: undefined
+      }
       peek_rate_limit: {
         Args: {
           _bucket: string
