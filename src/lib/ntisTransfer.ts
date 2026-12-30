@@ -15,6 +15,13 @@ export function ntisPatentSearchUrl(patentNumber: string): string {
   return url.toString();
 }
 
+/** In-app page that a new tab opens; it resolves the NTIS detail and navigates itself. */
+export const NTIS_TRANSFER_ROUTE = "/ntis-transfer";
+
+export function ntisTransferPath(patentNumber: string): string {
+  return `${NTIS_TRANSFER_ROUTE}?patent=${encodeURIComponent(normalizeNtisPatentNumber(patentNumber))}`;
+}
+
 export function isSafeNtisDetailUrl(value: string): boolean {
   try {
     const url = new URL(value);

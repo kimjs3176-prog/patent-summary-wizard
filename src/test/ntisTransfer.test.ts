@@ -5,7 +5,7 @@ vi.mock("@/integrations/supabase/client", () => ({
   supabase: { functions: { invoke: invokeMock } },
 }));
 
-import { isSafeNtisDetailUrl, ntisPatentSearchUrl, resolveNtisPatentDetail } from "@/lib/ntisTransfer";
+import { isSafeNtisDetailUrl, ntisPatentSearchUrl, ntisTransferPath, resolveNtisPatentDetail } from "@/lib/ntisTransfer";
 
 const DETAIL = "https://www.ntis.go.kr/outcomes/popup/srchTotlPtnt.do?cmd=get_contents&rstId=PTR-2022-00212526644&pageCode=TH_PATENT_RST_DTL";
 
@@ -39,5 +39,8 @@ describe("NTIS 기술이전 이동", () => {
     invokeMock.mockResolvedValue({ data: { success: true, found: false, detailUrl: null }, error: null });
     await resolveNtisPatentDetail("1020220178869");
     expect(invokeMock).toHaveBeenCalledWith("ntis-patent-link", { body: { patentNumber: "10-2022-0178869" } });
+  });
+  it("새 창은 우리 사이트의 이동 화면을 출원번호 형식으로 연다", () => {
+    expect(ntisTransferPath("1020220173032")).toBe("/ntis-transfer?patent=10-2022-0173032");
   });
 });
