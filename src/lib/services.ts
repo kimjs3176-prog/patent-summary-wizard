@@ -73,5 +73,5 @@ export function isServiceActive(item: ServiceItem, pathname: string): boolean {
   return pathname === item.to || pathname.startsWith(`${item.to}/`);
 }
 
-/** 기술이전 신청은 NATI(농업기술실용화 정보)로 보낸다. 이 사이트는 신청서를 받지 않는다 (개인정보 미수집). */
-export const NATI_TRANSFER_URL = "https://www.nati.or.kr/login.do?selPrgId=xfr_apply";
+/** 기술이전 신청은 NTIS(국가과학기술지식정보서비스)의 기술사업화 지원 화면으로 보낸다. 이 사이트는 신청서를 받지 않는다 (개인정보 미수집). */
+export const TECH_TRANSFER_URL = "https://www.ntis.go.kr/rndtema/koat.do";

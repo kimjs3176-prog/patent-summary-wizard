@@ -19,7 +19,7 @@ import {
 } from "@/lib/patentFinder";
 import { FavoriteToggle } from "@/components/search/FavoriteToggle";
 import { useCardFavorites } from "@/components/search/useCardFavorites";
-import { NATI_TRANSFER_URL } from "@/lib/services";
+import { TECH_TRANSFER_URL } from "@/lib/services";
 
 const STORAGE_KEY = "patent-finder:last";
 const STEPS = ["회사 조건 분석", "후보 특허 검색", "적합도 평가"];
@@ -181,7 +181,7 @@ function ResultCard({ r, rank, onOpen, favorite }: {
               />
             )}
             <Button asChild variant="outline" size="sm" className="rounded-full h-8 gap-1">
-              <a href={NATI_TRANSFER_URL} target="_blank" rel="noopener noreferrer" title="NATI(농업기술실용화 정보)에서 이 기술의 이전을 신청합니다. 요약에서 내용을 먼저 확인해 보세요">
+              <a href={TECH_TRANSFER_URL} target="_blank" rel="noopener noreferrer" title="NTIS(국가과학기술지식정보서비스)의 기술사업화 지원 화면에서 이 기술의 이전을 신청합니다. 요약에서 내용을 먼저 확인해 보세요">
                 <ExternalLink className="w-3.5 h-3.5" />기술이전 신청
               </a>
             </Button>

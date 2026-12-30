@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { heroCtaServices, isServiceActive, headerBadgeServices, SERVICES, visibleServices } from "@/lib/services";
+import { heroCtaServices, isServiceActive, headerBadgeServices, SERVICES, TECH_TRANSFER_URL, visibleServices } from "@/lib/services";
 
 const byKey = (k: string) => SERVICES.find((s) => s.key === k)!;
 
@@ -44,6 +44,10 @@ describe("service menu", () => {
     expect(heroCtaServices({})).toEqual(
       visibleServices({}).filter((s) => s.key === "potential" || s.key === "consortium"),
     );
+  });
+
+  it("sends 기술이전 신청 to the NTIS 기술사업화 지원 page", () => {
+    expect(TECH_TRANSFER_URL).toBe("https://www.ntis.go.kr/rndtema/koat.do");
   });
 
   it("marks 홈 active on the home page and on search results", () => {
