@@ -182,13 +182,13 @@ export function buildCards(hits: PatentHit[], scores: ScoreRow[], opts: { newest
 export const TRANSFER_GUIDE = {
   제목: "국가직무발명특허 기술이전 6단계 (실시권 허락·라이선싱)",
   단계: [
-    "1. 이전 기술 탐색: KIPRIS·NATI에서 관심 기술을 검색합니다.",
-    "2. 신청서 제출: NATI(www.nati.or.kr)에서 신청서 작성 후 서류를 첨부합니다.",
+    "1. 이전 기술 탐색: KIPRIS·NTIS에서 관심 기술을 검색합니다.",
+    "2. 신청서 제출: NTIS 기술사업화 지원(www.ntis.go.kr/rndtema/koat.do)에서 신청 방법을 확인하고 서류를 제출합니다.",
     "3. 검토 및 접수: 보완 사항이 있으면 개별 통보 후 재접수합니다.",
     "4. 신청서 결재: 발명자·기관·지식재산처의 이전 사항을 검토합니다.",
     "5. 계약 체결: 기술이전 승인 및 전자계약을 체결합니다.",
     "6. 정산·납부: 계약 종료 후 기술료를 정산·납부합니다.",
   ],
   무상기술이전: "잠재기술(무상기술이전)은 최초 기술이전에 한하며, 기술이전이 이루어진 경우 유상으로 전환됩니다.",
-  문의: "자세한 내용은 NATI(www.nati.or.kr)와 KIPRIS(www.kipris.or.kr)를 참고합니다.",
+  문의: "자세한 내용은 NTIS(www.ntis.go.kr/rndtema/koat.do)와 KIPRIS(www.kipris.or.kr)를 참고합니다.",
 };
