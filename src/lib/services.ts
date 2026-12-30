@@ -73,5 +73,5 @@ export function isServiceActive(item: ServiceItem, pathname: string): boolean {
   return pathname === item.to || pathname.startsWith(`${item.to}/`);
 }
 
-/** 공통 기술이전 안내·신청 화면은 NTIS 기술사업화 지원으로 연결한다. 요약서의 특허별 상세 이동은 ntisTransfer.ts를 쓴다. */
+/** 공통 기술이전 안내·신청 화면은 NTIS 기술사업화 지원으로 연결한다. */
 export const TECH_TRANSFER_URL = "https://www.ntis.go.kr/rndtema/koat.do";

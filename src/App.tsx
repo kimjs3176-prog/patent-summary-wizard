@@ -14,7 +14,6 @@ const PotentialTech = lazy(() => import("./pages/PotentialTech"));
 const FoodConsortium = lazy(() => import("./pages/FoodConsortium"));
 const PatentFinder = lazy(() => import("./pages/PatentFinder"));
 const Filing = lazy(() => import("./pages/Filing"));
-const NtisTransfer = lazy(() => import("./pages/NtisTransfer"));
 const NotFound = lazy(() => import("./pages/NotFound"));
 import { SplashScreen } from "./components/SplashScreen";
 import { ErrorBoundary } from "./components/ErrorBoundary";
@@ -61,9 +60,7 @@ const readSplashShown = () => {
 
 const App = () => {
   const isAdminRoute = typeof window !== "undefined" && window.location.pathname.startsWith("/admin");
-  // The NTIS hand-off tab only passes through, so it skips the intro.
-  const isHandoffRoute = typeof window !== "undefined" && window.location.pathname === "/ntis-transfer";
-  const [showSplash, setShowSplash] = useState(() => !readSplashShown() && !isAdminRoute && !isHandoffRoute);
+  const [showSplash, setShowSplash] = useState(() => !readSplashShown() && !isAdminRoute);
 
   // Mark the intro as seen as soon as it starts, so a reload mid-intro doesn't replay it.
   useEffect(() => {
@@ -118,7 +115,6 @@ const App = () => {
                 <Route path="/tech-videos" element={<TechVideos />} />
                 <Route path="/potential" element={<PotentialTech />} />
                 <Route path="/consortium" element={<FoodConsortium />} />
-                <Route path="/ntis-transfer" element={<NtisTransfer />} />
                 <Route path="*" element={<NotFound />} />
               </Routes>
               </Suspense>
